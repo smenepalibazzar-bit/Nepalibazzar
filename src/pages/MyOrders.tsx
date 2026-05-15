@@ -1,0 +1,400 @@
+import { useState, useEffect } from "react";
+import { supabase } from "@/utils/supabase/client";
+import { format, addDays } from "date-fns";
+import { Loader2, ShoppingBag, Package, Truck, CheckCircle2, Clock, XCircle, ArrowRight, ExternalLink, Star } from "lucide-react";
+import { ReviewModal } from "@/components/sastocart/ReviewModal";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Link } from "react-router-dom";
+import { cn } from "@/lib/utils";
+
+interface OrderItem {
+  id: string;
+  quantity: number;
+  price: number;
+  products: {
+    name: string;
+    image_url: string;
+  };
+  product_id: string;
+  is_rated?: boolean;
+}
+
+interface Order {
+  id: string;
+  created_at: string;
+  total_price: number;
+  status: string;
+  tracking_id?: string;
+  tracking_url?: string;
+  order_items: OrderItem[];
+}
+
+const MyOrders = () => {
+  const [orders, setOrders] = useState<Order[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [reviewModalOpen, setReviewModalOpen] = useState(false);
+  const [selectedOrderItem, setSelectedOrderItem] = useState<{
+    productId: string;
+    productName: string;
+    orderItemId: string;
+  } | null>(null);
+
+  const fetchOrders = async () => {
+    try {
+      setIsLoading(true);
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+
+      const { data, error } = await supabase
+        .from("orders")
+        .select(`
+          *,
+          order_items (
+            id,
+            quantity,
+            price,
+            product_id,
+            is_rated,
+            products (
+              name,
+              image_url
+            )
+          )
+        `)
+        .eq("user_id", session.user.id)
+        .order("created_at", { ascending: false });
+
+      if (error) throw error;
+      setOrders(data || []);
+    } catch (error) {
+      console.error("Error fetching orders:", error);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    // 1. Fetch initial orders
+    fetchOrders();
+
+    // 2. Set up the Realtime channel
+    let channel: any;
+
+    const setupSubscription = async () => {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) {
+        console.warn('Realtime: No session found, skipping subscription.');
+        return;
+      }
+
+      console.log('🔌 Connecting to Realtime for user:', session.user.id);
+      
+      channel = supabase
+        .channel('user_orders_channel')
+        .on(
+          'postgres_changes',
+          { 
+            event: 'UPDATE', 
+            schema: 'public', 
+            table: 'orders' 
+          },
+          (payload) => {
+            console.log('🚨 PAYLOAD RECEIVED:', payload);
+            // 3. Update the React state directly when a change is heard
+            setOrders((currentOrders) => 
+              currentOrders.map((order) => 
+                order.id === payload.new.id ? { ...order, status: payload.new.status } : order
+              )
+            );
+          }
+        )
+        .subscribe((status) => {
+          console.log('📡 Realtime Status:', status);
+        });
+    };
+
+    setupSubscription();
+
+    // 4. Cleanup function to prevent memory leaks
+    return () => {
+      if (channel) {
+        console.log('🔌 Disconnecting Realtime');
+        supabase.removeChannel(channel);
+      }
+    };
+  }, []);
+
+  const getStatusNote = (status: string) => {
+    switch (status?.toLowerCase() || "") {
+      case "pending": return "Your order will be processed soon.";
+      case "processing": return "Your order is processed and will be shipped sooner.";
+      case "shipped": return "To be delivered soon.";
+      case "delivered": return "Delivered successfully.";
+      case "cancelled": return "Order Cancelled.";
+      default: return "";
+    }
+  };
+
+  const getStatusColor = (status: string) => {
+    switch (status?.toLowerCase() || "") {
+      case "pending": return "bg-orange-100 text-orange-700 border-orange-200";
+      case "processing": return "bg-blue-100 text-blue-700 border-blue-200";
+      case "shipped": return "bg-purple-100 text-purple-700 border-purple-200";
+      case "delivered": return "bg-green-100 text-green-700 border-green-200";
+      case "cancelled": return "bg-red-100 text-red-700 border-red-200";
+      default: return "bg-gray-100 text-gray-700 border-gray-200";
+    }
+  };
+
+  const getStatusIcon = (status: string) => {
+    switch (status?.toLowerCase() || "") {
+      case "pending": return <Clock className="h-5 w-5 text-orange-500" />;
+      case "processing": return <Package className="h-5 w-5 text-blue-500" />;
+      case "shipped": return <Truck className="h-5 w-5 text-purple-500" />;
+      case "delivered": return <CheckCircle2 className="h-5 w-5 text-green-500" />;
+      case "cancelled": return <XCircle className="h-5 w-5 text-red-500" />;
+      default: return null;
+    }
+  };
+
+  const getDeliveryWindow = (createdAt: string) => {
+    const date = new Date(createdAt);
+    const min = format(addDays(date, 2), "MMM d");
+    const max = format(addDays(date, 5), "MMM d");
+    return `${min} - ${max}`;
+  };
+
+  return (
+    <div className="bg-muted/30">
+      <main className="container py-12 max-w-4xl">
+        <div className="mb-10 flex items-center justify-between">
+          <div>
+            <h1 className="text-4xl font-black text-brand-black tracking-tight">My Orders</h1>
+            <p className="text-muted-foreground mt-2">Track your purchases and order history.</p>
+          </div>
+          <div className="h-14 w-14 bg-primary/10 rounded-2xl flex items-center justify-center">
+            <ShoppingBag className="h-7 w-7 text-primary" />
+          </div>
+        </div>
+
+        {isLoading ? (
+          <div className="flex flex-col items-center justify-center py-20">
+            <Loader2 className="h-12 w-12 animate-spin text-primary mb-4" />
+            <p className="text-sm font-bold text-muted-foreground animate-pulse">Fetching your orders...</p>
+          </div>
+        ) : orders.length === 0 ? (
+          <div className="bg-white rounded-3xl border-2 border-brand-black/5 p-16 text-center shadow-sm">
+            <div className="mx-auto w-20 h-20 bg-muted/50 rounded-full flex items-center justify-center mb-6">
+              <ShoppingBag className="h-10 w-10 text-muted-foreground opacity-30" />
+            </div>
+            <h3 className="text-2xl font-black text-brand-black">No orders yet</h3>
+            <p className="text-muted-foreground mt-3 max-w-xs mx-auto text-lg leading-relaxed">
+              Looks like you haven't made a purchase yet. Explore our products and place your first order!
+            </p>
+            <Link to="/">
+              <Button className="mt-8 bg-primary hover:bg-primary/90 text-white font-black px-8 py-6 rounded-2xl text-lg group">
+                Start Shopping
+                <ArrowRight className="ml-2 h-5 w-5 transition-transform group-hover:translate-x-1" />
+              </Button>
+            </Link>
+          </div>
+        ) : (
+          <div className="space-y-6">
+            {orders.map((order) => (
+              <div 
+                key={order.id} 
+                className="bg-white rounded-3xl border-2 border-brand-black/5 p-6 md:p-8 shadow-sm hover:shadow-md transition-all group"
+              >
+                <div className="flex flex-col md:flex-row md:items-center justify-between gap-6 mb-8 border-b border-brand-black/5 pb-8">
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-2 text-xs font-mono text-muted-foreground mb-2">
+                      <span className="bg-muted px-2 py-0.5 rounded">ID: {order.id.slice(0, 8)}</span>
+                      <span>•</span>
+                      <span>{format(new Date(order.created_at), "MMM d, yyyy")}</span>
+                    </div>
+                    <div className="flex flex-col gap-3">
+                      <div className="flex items-center gap-2">
+                        {getStatusIcon(order?.status)}
+                        <Badge variant="outline" className={cn(
+                          "font-black px-3 py-0.5 rounded-full capitalize text-[10px]",
+                          getStatusColor(order?.status)
+                        )}>
+                          {order?.status === "processing" ? "Processed" : (order?.status || "Unknown")}
+                        </Badge>
+                      </div>
+                      <h3 className="text-xl font-black text-brand-black leading-tight">
+                        {getStatusNote(order?.status)}
+                      </h3>
+                    </div>
+                  </div>
+                  
+                  <div className="flex items-center gap-6">
+                    <div className="text-right">
+                      <p className="text-xs uppercase tracking-widest text-muted-foreground font-black mb-1">Total</p>
+                      <p className="text-2xl font-black text-primary">Rs. {(order?.total_price || 0).toFixed(2)}</p>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid md:grid-cols-2 gap-8 items-end">
+                  <div className="space-y-4">
+                    <p className="text-xs uppercase tracking-widest text-muted-foreground font-black">
+                      {(order?.status || "").toLowerCase() === "delivered" ? "Rate Your Items" : "Items"}
+                    </p>
+                    
+                    {(order?.status || "").toLowerCase() === "delivered" ? (
+                      <div className="space-y-4">
+                        {order.order_items?.map((item) => (
+                          <div key={item.id} className="flex items-center justify-between gap-4 p-4 rounded-2xl bg-gray-50/50 border border-brand-black/5">
+                            <div className="flex items-center gap-4">
+                              <div className="h-14 w-14 rounded-xl overflow-hidden border bg-white shadow-sm">
+                                <img 
+                                  src={item.products?.image_url || ""} 
+                                  alt={item.products?.name || "Product"} 
+                                  className="h-full w-full object-cover"
+                                />
+                              </div>
+                              <div className="space-y-1">
+                                <p className="text-sm font-bold text-brand-black line-clamp-1">{item.products?.name || "Unknown Product"}</p>
+                                {item.is_rated === true ? (
+                                  <Badge className="bg-green-100 text-green-700 border-green-200 text-[10px] font-black uppercase">
+                                    Rated
+                                  </Badge>
+                                ) : (
+                                  <p className="text-[10px] text-primary font-black uppercase tracking-tighter">
+                                    ⭐ Rate & Earn 5 Points (Permanent Offer)
+                                  </p>
+                                )}
+                              </div>
+                            </div>
+                            
+                            {item.is_rated !== true && (
+                              <Button 
+                                size="sm"
+                                onClick={() => {
+                                  if (!item.product_id || !item.id) {
+                                    toast.error("Missing item information. Please refresh.");
+                                    return;
+                                  }
+                                  setSelectedOrderItem({
+                                    productId: item.product_id,
+                                    productName: item.products?.name || "Product",
+                                    orderItemId: item.id
+                                  });
+                                  setReviewModalOpen(true);
+                                }}
+                                className="bg-brand-black hover:bg-brand-black/90 text-white font-bold rounded-xl text-xs px-4"
+                              >
+                                Rate Product
+                              </Button>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <div className="flex -space-x-4">
+                        {order.order_items?.map((item) => (
+                          <div 
+                            key={item.id} 
+                            className="h-16 w-16 rounded-2xl border-4 border-white overflow-hidden shadow-sm bg-muted ring-1 ring-brand-black/5"
+                          >
+                            <img 
+                              src={item.products?.image_url || ""} 
+                              alt={item.products?.name || "Product"} 
+                              className="h-full w-full object-cover"
+                            />
+                          </div>
+                        ))}
+                        {(order.order_items?.length || 0) > 3 && (
+                          <div className="h-16 w-16 rounded-2xl border-4 border-white bg-brand-black flex items-center justify-center text-white text-xs font-black shadow-sm">
+                            +{(order.order_items?.length || 0) - 3}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  {["pending", "processing", "shipped"].includes((order?.status || "").toLowerCase()) && (
+                    <div className="bg-muted/50 p-6 rounded-2xl border border-brand-black/5">
+                      {(order?.status || "").toLowerCase() === "shipped" && order?.tracking_id ? (
+                        <div className="space-y-3">
+                          <p className="text-[10px] uppercase tracking-tighter text-purple-600 font-black mb-1">Tracking Information</p>
+                          <div className="flex flex-col gap-3">
+                            <div className="bg-purple-50 border border-purple-100 p-3 rounded-xl">
+                              <p className="text-xs font-bold text-purple-700">Tracking ID: <span className="font-black">{order?.tracking_id}</span></p>
+                            </div>
+                            <a 
+                              href={order?.tracking_url} 
+                              target="_blank" 
+                              rel="noopener noreferrer"
+                              className="w-full"
+                            >
+                              <Button className="w-full bg-purple-600 hover:bg-purple-700 text-white font-bold rounded-xl gap-2 h-10">
+                                <ExternalLink className="h-4 w-4" />
+                                Track Package
+                              </Button>
+                            </a>
+                          </div>
+                        </div>
+                      ) : (
+                        <>
+                          <p className="text-[10px] uppercase tracking-tighter text-muted-foreground font-black mb-1">Estimated Delivery</p>
+                          <p className="text-lg font-black text-brand-black">{getDeliveryWindow(order?.created_at || "")}</p>
+                        </>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {(order?.status || "").toLowerCase() === "delivered" && (order?.order_items || []).some(i => i.is_rated !== true) && (
+                  <div className="mt-6 bg-primary/5 border border-primary/10 p-6 rounded-2xl flex flex-col md:flex-row items-center justify-between gap-4">
+                    <div className="flex items-center gap-4">
+                      <div className="h-12 w-12 bg-primary text-white rounded-2xl flex items-center justify-center font-black text-2xl shadow-lg shadow-primary/20 shrink-0">
+                        ⭐
+                      </div>
+                      <p className="text-sm font-bold text-brand-black">
+                        <span className="text-primary font-black uppercase tracking-widest text-[10px] block mb-1">Permanent Offer</span>
+                        Rate this product and earn 5 Reward Points! <span className="text-muted-foreground font-medium">(Points never expire. Collect 100 points to unlock a special discount).</span>
+                      </p>
+                    </div>
+                    {(() => {
+                      const firstUnrated = (order?.order_items || []).find(i => i.is_rated !== true);
+                      if (!firstUnrated) return null;
+                      return (
+                        <Button 
+                          onClick={() => {
+                            setSelectedOrderItem({
+                              productId: firstUnrated.product_id,
+                              productName: firstUnrated.products?.name || "Product",
+                              orderItemId: firstUnrated.id
+                            });
+                            setReviewModalOpen(true);
+                          }}
+                          className="w-full md:w-auto bg-primary hover:bg-orange-600 text-white font-black px-8 py-6 rounded-xl shadow-lg shadow-primary/20 transition-all hover:scale-105 active:scale-95 whitespace-nowrap"
+                        >
+                          Rate Product
+                        </Button>
+                      );
+                    })()}
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </main>
+
+      <ReviewModal 
+        open={reviewModalOpen}
+        onOpenChange={setReviewModalOpen}
+        productId={selectedOrderItem?.productId || ""}
+        productName={selectedOrderItem?.productName || ""}
+        orderItemId={selectedOrderItem?.orderItemId}
+        onSuccess={() => fetchOrders()}
+      />
+    </div>
+  );
+};
+
+export default MyOrders;

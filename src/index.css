@@ -106,4 +106,13 @@ All colors MUST be HSL.
   body {
     @apply bg-background text-foreground;
   }
+
+  input:focus, textarea:focus {
+    @apply outline-none ring-2 ring-orange-300 border-primary transition-all !important;
+  }
+
+  /* Premium Button Interactions */
+  button:not([disabled]):hover {
+    @apply transition-transform duration-200 active:scale-95;
+  }
 }

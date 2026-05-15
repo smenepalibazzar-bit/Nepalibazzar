@@ -1,0 +1,554 @@
+import { useState, useEffect } from "react";
+import { supabase } from "@/utils/supabase/client";
+import { toast } from "sonner";
+import { cn } from "@/lib/utils";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { Loader2, Eye, ShoppingBag, MapPin, User, Phone, Mail, Calendar, CheckCircle2, Clock, Truck, Package, XCircle, Trash2, ExternalLink } from "lucide-react";
+import { format } from "date-fns";
+import { ScrollArea } from "@/components/ui/scroll-area";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+
+interface OrderItem {
+  id: string;
+  product_id: string;
+  quantity: number;
+  price: number;
+  products: {
+    name: string;
+    image_url: string;
+  };
+}
+
+interface Order {
+  id: string;
+  created_at: string;
+  user_id: string;
+  total_price: number;
+  status: string;
+  shipping_address: string;
+  payment_method: string;
+  customer_name: string;
+  customer_phone: string;
+  tracking_id?: string;
+  tracking_url?: string;
+  order_items: OrderItem[];
+}
+
+export const OrdersTable = () => {
+  const [orders, setOrders] = useState<Order[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [updatingId, setUpdatingId] = useState<string | null>(null);
+  const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
+  const [isDetailsOpen, setIsDetailsOpen] = useState(false);
+  const [isShippingModalOpen, setIsShippingModalOpen] = useState(false);
+  const [shippingData, setShippingData] = useState({
+    orderId: "",
+    trackingId: "",
+    trackingUrl: ""
+  });
+
+  const fetchOrders = async () => {
+    try {
+      setIsLoading(true);
+      const { data, error } = await supabase
+        .from("orders")
+        .select(`
+          *,
+          order_items (
+            *,
+            products (
+              name,
+              image_url
+            )
+          )
+        `)
+        .order("created_at", { ascending: false });
+
+      if (error) throw error;
+      setOrders(data || []);
+    } catch (error) {
+      console.error("Error fetching orders:", error);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleStatusUpdate = async (orderId: string, newStatus: string) => {
+    // Keep track of the original status in case we need to revert
+    const originalOrder = orders.find(o => o.id === orderId);
+    if (!originalOrder) return;
+
+    try {
+      if (newStatus === "shipped") {
+        setShippingData({
+          orderId,
+          trackingId: originalOrder.tracking_id || "",
+          trackingUrl: originalOrder.tracking_url || ""
+        });
+        setIsShippingModalOpen(true);
+        return;
+      }
+
+      setUpdatingId(orderId);
+      
+      const { error } = await supabase
+        .from("orders")
+        .update({ status: newStatus })
+        .eq("id", orderId);
+
+      if (error) {
+        console.error("🚨 Update failed:", error);
+        toast.error(`Failed to update status: ${error.message}`);
+        // Revert UI state if necessary (though in this implementation we only update state on success)
+        return;
+      }
+
+      // Only update local state if the database write was successful
+      setOrders((prev) =>
+        prev.map((o) => (o.id === orderId ? { ...o, status: newStatus } : o))
+      );
+      
+      toast.success(`Order status updated to ${newStatus}`, {
+        icon: <CheckCircle2 className="h-4 w-4 text-green-500" />,
+      });
+    } catch (error: any) {
+      console.error("Error updating status:", error);
+      toast.error("An unexpected error occurred: " + error.message);
+    } finally {
+      setUpdatingId(null);
+    }
+  };
+
+  const confirmShipping = async () => {
+    if (!shippingData.trackingId || !shippingData.trackingUrl) {
+      toast.error("Please provide both Tracking ID and Tracking Link");
+      return;
+    }
+
+    try {
+      setUpdatingId(shippingData.orderId);
+      setIsShippingModalOpen(false);
+
+      const { error } = await supabase
+        .from("orders")
+        .update({ 
+          status: "shipped",
+          tracking_id: shippingData.trackingId,
+          tracking_url: shippingData.trackingUrl
+        })
+        .eq("id", shippingData.orderId);
+
+      if (error) throw error;
+
+      setOrders((prev) =>
+        prev.map((o) => (o.id === shippingData.orderId ? { 
+          ...o, 
+          status: "shipped",
+          tracking_id: shippingData.trackingId,
+          tracking_url: shippingData.trackingUrl
+        } : o))
+      );
+
+      toast.success("Order marked as Shipped with tracking info!", {
+        icon: <Truck className="h-4 w-4 text-purple-500" />,
+      });
+    } catch (error: any) {
+      console.error("Error updating shipping status:", error);
+      toast.error("Failed to update shipping status: " + error.message);
+    } finally {
+      setUpdatingId(null);
+    }
+  };
+
+  const getStatusColor = (status: string) => {
+    switch (status.toLowerCase()) {
+      case "pending": return "bg-orange-100 text-orange-700 border-orange-200";
+      case "processing": return "bg-blue-100 text-blue-700 border-blue-200";
+      case "shipped": return "bg-purple-100 text-purple-700 border-purple-200";
+      case "delivered": return "bg-green-100 text-green-700 border-green-200";
+      case "cancelled": return "bg-red-100 text-red-700 border-red-200";
+      default: return "bg-gray-100 text-gray-700 border-gray-200";
+    }
+  };
+
+  const handleDeleteOrder = async (orderId: string) => {
+    if (!window.confirm("Are you sure you want to permanently delete this order? This action cannot be undone.")) {
+      return;
+    }
+
+    try {
+      setUpdatingId(orderId);
+      
+      // 1. Delete order items first (Foreign Key constraint)
+      const { error: itemsError } = await supabase
+        .from("order_items")
+        .delete()
+        .eq("order_id", orderId);
+
+      if (itemsError) throw itemsError;
+
+      // 2. Delete the order
+      const { error: orderError } = await supabase
+        .from("orders")
+        .delete()
+        .eq("id", orderId);
+
+      if (orderError) throw orderError;
+
+      // 3. Update local state
+      setOrders((prev) => prev.filter((o) => o.id !== orderId));
+      
+      toast.success("Order deleted successfully", {
+        icon: <Trash2 className="h-4 w-4 text-red-500" />,
+      });
+    } catch (error: any) {
+      console.error("Error deleting order:", error);
+      toast.error("Failed to delete order: " + error.message);
+    } finally {
+      setUpdatingId(null);
+    }
+  };
+
+  const getStatusIcon = (status: string) => {
+    switch (status.toLowerCase()) {
+      case "pending": return <Clock className="h-3.5 w-3.5" />;
+      case "processing": return <Package className="h-3.5 w-3.5" />;
+      case "shipped": return <Truck className="h-3.5 w-3.5" />;
+      case "delivered": return <CheckCircle2 className="h-3.5 w-3.5" />;
+      case "cancelled": return <XCircle className="h-3.5 w-3.5" />;
+      default: return null;
+    }
+  };
+
+  useEffect(() => {
+    fetchOrders();
+  }, []);
+
+  const openDetails = (order: Order) => {
+    setSelectedOrder(order);
+    setIsDetailsOpen(true);
+  };
+
+  if (isLoading) {
+    return (
+      <div className="flex flex-col items-center justify-center py-20 text-muted-foreground">
+        <Loader2 className="h-10 w-10 animate-spin text-primary mb-4" />
+        <p className="text-sm font-medium animate-pulse">Loading orders...</p>
+      </div>
+    );
+  }
+
+  if (orders.length === 0) {
+    return (
+      <div className="rounded-xl border border-border bg-white p-16 text-center shadow-sm">
+        <div className="mx-auto w-16 h-16 bg-muted/50 rounded-full flex items-center justify-center mb-4">
+          <ShoppingBag className="h-8 w-8 text-muted-foreground opacity-20" />
+        </div>
+        <h3 className="text-xl font-bold text-brand-black">No orders placed yet</h3>
+        <p className="text-muted-foreground mt-2 max-w-xs mx-auto">
+          When customers start purchasing from your store, their orders will appear right here.
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-4">
+      <div className="rounded-xl border border-border bg-white overflow-hidden shadow-sm">
+        <Table>
+          <TableHeader className="bg-brand-black">
+            <TableRow className="hover:bg-transparent border-none">
+              <TableHead className="text-white font-bold h-12">Order ID</TableHead>
+              <TableHead className="text-white font-bold h-12">Date</TableHead>
+              <TableHead className="text-white font-bold h-12">Customer</TableHead>
+              <TableHead className="text-white font-bold h-12">Total</TableHead>
+              <TableHead className="text-white font-bold h-12">Status</TableHead>
+              <TableHead className="text-white font-bold h-12 text-right">Action</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {orders.map((order) => (
+              <TableRow key={order.id} className="hover:bg-orange-50/30 transition-colors">
+                <TableCell className="font-mono text-xs text-muted-foreground">
+                  {order.id.slice(0, 8)}...
+                </TableCell>
+                <TableCell className="text-sm text-brand-black">
+                  {format(new Date(order.created_at), "MMM d, yyyy")}
+                </TableCell>
+                <TableCell className="font-bold text-brand-black">
+                  {order.customer_name}
+                </TableCell>
+                <TableCell className="font-black text-primary">
+                  Rs. {order.total_price.toFixed(2)}
+                </TableCell>
+                <TableCell>
+                  <div className="flex items-center gap-2">
+                    {updatingId === order.id ? (
+                      <div className="flex items-center gap-2 text-xs text-muted-foreground animate-pulse">
+                        <Loader2 className="h-3 w-3 animate-spin text-primary" />
+                        Saving...
+                      </div>
+                    ) : (
+                      <Select
+                        defaultValue={order.status}
+                        onValueChange={(value) => handleStatusUpdate(order.id, value)}
+                      >
+                        <SelectTrigger className={cn(
+                          "w-[140px] h-8 text-xs font-bold border-2 transition-all",
+                          getStatusColor(order.status)
+                        )}>
+                          <div className="flex items-center gap-2">
+                            {getStatusIcon(order.status)}
+                            <SelectValue />
+                          </div>
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="pending" className="text-xs font-bold text-orange-700">Pending</SelectItem>
+                          <SelectItem value="processing" className="text-xs font-bold text-blue-700">Processed</SelectItem>
+                          <SelectItem value="shipped" className="text-xs font-bold text-purple-700">Shipped</SelectItem>
+                          <SelectItem value="delivered" className="text-xs font-bold text-green-700">Delivered</SelectItem>
+                          <SelectItem value="cancelled" className="text-xs font-bold text-red-700">Cancelled</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    )}
+                  </div>
+                </TableCell>
+                <TableCell className="text-right">
+                  <div className="flex items-center justify-end gap-2">
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => openDetails(order)}
+                      className="hover:bg-primary hover:text-white transition-all gap-2"
+                    >
+                      <Eye className="h-4 w-4" />
+                      View Details
+                    </Button>
+
+                    {(order.status === "delivered" || order.status === "cancelled") && (
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        onClick={() => handleDeleteOrder(order.id)}
+                        disabled={updatingId === order.id}
+                        className="h-8 w-8 text-red-500 hover:bg-red-50 hover:text-red-700 transition-colors"
+                        title="Delete Order"
+                      >
+                        {updatingId === order.id ? (
+                          <Loader2 className="h-4 w-4 animate-spin" />
+                        ) : (
+                          <Trash2 className="h-4 w-4" />
+                        )}
+                      </Button>
+                    )}
+                  </div>
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </div>
+
+      <Dialog open={isDetailsOpen} onOpenChange={setIsDetailsOpen}>
+        <DialogContent className="sm:max-w-[600px] p-0 overflow-hidden border-brand-black/20">
+          <DialogHeader className="p-6 bg-brand-black text-white">
+            <div className="flex items-center justify-between">
+              <div>
+                <DialogTitle className="text-2xl font-black flex items-center gap-2">
+                  <ShoppingBag className="h-6 w-6 text-primary" />
+                  Order Details
+                </DialogTitle>
+                <DialogDescription className="text-gray-400 font-mono text-xs mt-1">
+                  ID: {selectedOrder?.id}
+                </DialogDescription>
+              </div>
+              <Badge className="bg-primary hover:bg-primary text-white border-none font-black px-4 py-1">
+                {selectedOrder?.status === "processing" ? "PROCESSED" : selectedOrder?.status.toUpperCase()}
+              </Badge>
+            </div>
+          </DialogHeader>
+
+          <ScrollArea className="max-h-[80vh]">
+            <div className="p-6 space-y-8">
+              {/* Customer & Shipping Section */}
+              <div className="grid sm:grid-cols-2 gap-8">
+                <div className="space-y-4">
+                  <h4 className="text-sm font-black uppercase tracking-widest text-primary flex items-center gap-2">
+                    <User className="h-4 w-4" /> Customer Info
+                  </h4>
+                  <div className="space-y-2 p-4 rounded-xl bg-muted/30 border border-border">
+                    <p className="text-lg font-bold text-brand-black">{selectedOrder?.customer_name}</p>
+                    <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                      <Phone className="h-3.5 w-3.5" />
+                      {selectedOrder?.customer_phone}
+                    </div>
+                    <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                      <Calendar className="h-3.5 w-3.5" />
+                      {selectedOrder && format(new Date(selectedOrder.created_at), "PPP p")}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="space-y-4">
+                  <h4 className="text-sm font-black uppercase tracking-widest text-primary flex items-center gap-2">
+                    <MapPin className="h-4 w-4" /> Shipping Address
+                  </h4>
+                  <div className="p-4 rounded-xl bg-muted/30 border border-border min-h-[100px]">
+                    <p className="text-sm text-brand-black leading-relaxed whitespace-pre-wrap">
+                      {selectedOrder?.shipping_address}
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              {/* Items Section */}
+              <div className="space-y-4">
+                <h4 className="text-sm font-black uppercase tracking-widest text-primary flex items-center gap-2">
+                  <ShoppingBag className="h-4 w-4" /> Items Ordered
+                </h4>
+                <div className="border rounded-xl overflow-hidden bg-white">
+                  {selectedOrder?.order_items.map((item, index) => (
+                    <div 
+                      key={item.id} 
+                      className={`flex items-center gap-4 p-4 ${
+                        index !== selectedOrder.order_items.length - 1 ? "border-b" : ""
+                      }`}
+                    >
+                      <div className="h-16 w-16 shrink-0 rounded-lg border overflow-hidden bg-muted">
+                        <img 
+                          src={item.products.image_url} 
+                          alt={item.products.name} 
+                          className="h-full w-full object-cover"
+                        />
+                      </div>
+                      <div className="flex-1">
+                        <p className="font-bold text-brand-black line-clamp-1">{item.products.name}</p>
+                        <p className="text-sm text-muted-foreground">Quantity: {item.quantity}</p>
+                      </div>
+                      <div className="text-right">
+                        <p className="font-black text-brand-black">Rs. {(item.price * item.quantity).toFixed(2)}</p>
+                        <p className="text-[10px] text-muted-foreground">Rs. {item.price.toFixed(2)} each</p>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* Total Summary */}
+              <div className="p-6 rounded-2xl bg-brand-black text-white flex items-center justify-between shadow-xl">
+                <div>
+                  <p className="text-xs uppercase tracking-tighter text-gray-400 font-bold">Payment Method</p>
+                  <p className="text-sm font-black text-primary">{selectedOrder?.payment_method}</p>
+                </div>
+                <div className="text-right">
+                  <p className="text-xs uppercase tracking-tighter text-gray-400 font-bold">Grand Total</p>
+                  <p className="text-3xl font-black text-white">Rs. {selectedOrder?.total_price.toFixed(2)}</p>
+                </div>
+              </div>
+            </div>
+          </ScrollArea>
+        </DialogContent>
+      </Dialog>
+
+      {/* Shipping Details Modal */}
+      <Dialog open={isShippingModalOpen} onOpenChange={setIsShippingModalOpen}>
+        <DialogContent className="sm:max-w-[450px] p-0 overflow-hidden border-brand-black/20">
+          <DialogHeader className="p-6 bg-purple-600 text-white">
+            <div className="flex items-center gap-3">
+              <div className="h-10 w-10 bg-white/20 rounded-xl flex items-center justify-center">
+                <Truck className="h-6 w-6 text-white" />
+              </div>
+              <div>
+                <DialogTitle className="text-xl font-black">Shipping Details</DialogTitle>
+                <DialogDescription className="text-purple-100 text-xs">
+                  Enter tracking information to mark as shipped.
+                </DialogDescription>
+              </div>
+            </div>
+          </DialogHeader>
+
+          <div className="p-6 space-y-6">
+            <div className="space-y-4">
+              <div className="space-y-2">
+                <Label htmlFor="trackingId" className="text-xs font-black uppercase tracking-widest text-muted-foreground">
+                  Tracking ID <span className="text-red-500">*</span>
+                </Label>
+                <Input
+                  id="trackingId"
+                  placeholder="e.g. DHL123456789"
+                  value={shippingData.trackingId}
+                  onChange={(e) => setShippingData({ ...shippingData, trackingId: e.target.value })}
+                  className="rounded-xl border-2 focus-visible:ring-purple-500"
+                />
+              </div>
+
+              <div className="space-y-2">
+                <Label htmlFor="trackingUrl" className="text-xs font-black uppercase tracking-widest text-muted-foreground">
+                  Tracking Link/URL <span className="text-red-500">*</span>
+                </Label>
+                <Input
+                  id="trackingUrl"
+                  placeholder="https://tracking-site.com/..."
+                  value={shippingData.trackingUrl}
+                  onChange={(e) => setShippingData({ ...shippingData, trackingUrl: e.target.value })}
+                  className="rounded-xl border-2 focus-visible:ring-purple-500"
+                />
+                <p className="text-[10px] text-muted-foreground">
+                  The customer will use this link to track their package.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex gap-3 pt-2">
+              <Button 
+                variant="outline" 
+                className="flex-1 rounded-xl font-bold"
+                onClick={() => setIsShippingModalOpen(false)}
+              >
+                Cancel
+              </Button>
+              <Button 
+                className="flex-1 rounded-xl bg-purple-600 hover:bg-purple-700 text-white font-black"
+                onClick={confirmShipping}
+                disabled={updatingId === shippingData.orderId}
+              >
+                {updatingId === shippingData.orderId ? (
+                  <>
+                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                    Updating...
+                  </>
+                ) : (
+                  "Confirm Shipment"
+                )}
+              </Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+};
