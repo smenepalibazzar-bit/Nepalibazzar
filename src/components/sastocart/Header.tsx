@@ -83,6 +83,7 @@ export const Header = ({ search: initialSearch = "", onSearchChange, onMenuClick
           >
             <button 
               type="submit" 
+              aria-label="Search"
               className="absolute left-3 h-4 w-4 text-muted-foreground hover:text-primary transition-colors"
             >
               <Search className="h-4 w-4" />

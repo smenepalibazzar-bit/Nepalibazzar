@@ -225,6 +225,7 @@ export const ManageBlogs = () => {
                 <button 
                   type="button"
                   onClick={() => removeFile(index)}
+                  aria-label="Remove image"
                   className="absolute top-2 right-2 h-6 w-6 bg-red-500 text-white rounded-full flex items-center justify-center shadow-lg opacity-0 group-hover:opacity-100 transition-opacity"
                 >
                   <X className="h-3 w-3" />
@@ -329,6 +330,7 @@ export const ManageBlogs = () => {
                     size="sm"
                     onClick={() => handleDeleteBlog(blog)}
                     disabled={deletingId === blog.id}
+                    aria-label={`Delete blog post: ${blog.title}`}
                     className="h-12 w-12 rounded-xl bg-red-50 hover:bg-red-500 hover:text-white text-red-500 transition-all border border-red-100"
                   >
                     {deletingId === blog.id ? (
