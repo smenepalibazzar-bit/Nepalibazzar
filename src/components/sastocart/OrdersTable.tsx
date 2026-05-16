@@ -26,7 +26,7 @@ import {
 } from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Loader2, Eye, ShoppingBag, MapPin, User, Phone, Mail, Calendar, CheckCircle2, Clock, Truck, Package, XCircle, Trash2, ExternalLink } from "lucide-react";
+import { Loader2, Eye, ShoppingBag, MapPin, User, Phone, Mail, Calendar, CheckCircle2, Clock, Truck, Package, XCircle, Trash2, ExternalLink, RefreshCw } from "lucide-react";
 import { format } from "date-fns";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Input } from "@/components/ui/input";
@@ -53,8 +53,9 @@ interface Order {
   payment_method: string;
   customer_name: string;
   customer_phone: string;
-  tracking_id?: string;
   tracking_url?: string;
+  return_reason?: string;
+  admin_return_note?: string;
   order_items: OrderItem[];
 }
 
@@ -143,6 +144,50 @@ export const OrdersTable = () => {
     }
   };
 
+  const handleReturnAction = async (orderId: string, actionType: 'approve' | 'decline') => {
+    const adminNote = window.prompt(`Please provide a mandatory reason for ${actionType}ing this return:`);
+    
+    if (adminNote === null) return;
+    if (adminNote.trim() === '') {
+      toast.error("A message is required to process this return.");
+      return;
+    }
+
+    const newStatus = actionType === 'approve' ? 'return_approved' : 'return_declined';
+
+    // Optimistic Update
+    setOrders(prev => prev.map(o => o.id === orderId ? { ...o, status: newStatus, admin_return_note: adminNote } : o));
+    if (selectedOrder?.id === orderId) {
+      setSelectedOrder(prev => prev ? { ...prev, status: newStatus, admin_return_note: adminNote } : null);
+    }
+
+    try {
+      setUpdatingId(orderId);
+      const { error } = await supabase
+        .from("orders")
+        .update({ 
+          status: newStatus,
+          admin_return_note: adminNote 
+        })
+        .eq("id", orderId);
+
+      if (error) {
+        console.error("RETURN ACTION ERROR:", error);
+        toast.error(`Failed to ${actionType} return: ${error.message}`);
+        fetchOrders(); // Revert
+        return;
+      }
+
+      toast.success(`Return ${actionType}d successfully`);
+    } catch (error: any) {
+      console.error("RETURN ACTION ERROR:", error);
+      toast.error(`Failed to ${actionType} return: ${error.message}`);
+      fetchOrders(); // Revert
+    } finally {
+      setUpdatingId(null);
+    }
+  };
+
   const confirmShipping = async () => {
     if (!shippingData.trackingId || !shippingData.trackingUrl) {
       toast.error("Please provide both Tracking ID and Tracking Link");
@@ -185,12 +230,14 @@ export const OrdersTable = () => {
   };
 
   const getStatusColor = (status: string) => {
-    switch (status.toLowerCase()) {
+    switch (status?.toLowerCase()) {
       case "pending": return "bg-orange-100 text-orange-700 border-orange-200";
       case "processing": return "bg-blue-100 text-blue-700 border-blue-200";
       case "shipped": return "bg-purple-100 text-purple-700 border-purple-200";
-      case "delivered": return "bg-green-100 text-green-700 border-green-200";
       case "cancelled": return "bg-red-100 text-red-700 border-red-200";
+      case "return_requested": return "bg-orange-100 text-orange-700 border-orange-200";
+      case "return_approved": return "bg-green-100 text-green-700 border-green-200";
+      case "return_declined": return "bg-red-100 text-red-700 border-red-200";
       default: return "bg-gray-100 text-gray-700 border-gray-200";
     }
   };
@@ -203,7 +250,6 @@ export const OrdersTable = () => {
     try {
       setUpdatingId(orderId);
       
-      // 1. Delete order items first (Foreign Key constraint)
       const { error: itemsError } = await supabase
         .from("order_items")
         .delete()
@@ -211,7 +257,6 @@ export const OrdersTable = () => {
 
       if (itemsError) throw itemsError;
 
-      // 2. Delete the order
       const { error: orderError } = await supabase
         .from("orders")
         .delete()
@@ -219,7 +264,6 @@ export const OrdersTable = () => {
 
       if (orderError) throw orderError;
 
-      // 3. Update local state
       setOrders((prev) => prev.filter((o) => o.id !== orderId));
       
       toast.success("Order deleted successfully", {
@@ -234,18 +278,40 @@ export const OrdersTable = () => {
   };
 
   const getStatusIcon = (status: string) => {
-    switch (status.toLowerCase()) {
+    switch (status?.toLowerCase()) {
       case "pending": return <Clock className="h-3.5 w-3.5" />;
       case "processing": return <Package className="h-3.5 w-3.5" />;
       case "shipped": return <Truck className="h-3.5 w-3.5" />;
       case "delivered": return <CheckCircle2 className="h-3.5 w-3.5" />;
       case "cancelled": return <XCircle className="h-3.5 w-3.5" />;
+      case "return_requested": return <Package className="h-3.5 w-3.5" />;
+      case "return_approved": return <CheckCircle2 className="h-3.5 w-3.5" />;
+      case "return_declined": return <XCircle className="h-3.5 w-3.5" />;
       default: return null;
     }
   };
 
   useEffect(() => {
+    // 1. Initial fetch
     fetchOrders();
+
+    // 2. Realtime listener for all order updates
+    const channel = supabase
+      .channel("admin_orders_sync")
+      .on(
+        "postgres_changes",
+        { event: "UPDATE", schema: "public", table: "orders" },
+        (payload) => {
+          console.log("🚀 Realtime Order Update Received!", payload);
+          fetchOrders(); // Re-fetch the list when any order changes
+        }
+      )
+      .subscribe();
+
+    // 3. Cleanup
+    return () => {
+      supabase.removeChannel(channel);
+    };
   }, []);
 
   const openDetails = (order: Order) => {
@@ -278,6 +344,17 @@ export const OrdersTable = () => {
 
   return (
     <div className="space-y-4">
+      <div className="flex justify-end">
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={fetchOrders}
+          className="gap-2 text-xs font-bold border-2 hover:bg-primary hover:text-white transition-all rounded-xl"
+        >
+          <RefreshCw className={cn("h-3.5 w-3.5", isLoading && "animate-spin")} />
+          Refresh Orders
+        </Button>
+      </div>
       <div className="rounded-xl border border-border bg-white overflow-hidden shadow-sm">
         <Table>
           <TableHeader className="bg-brand-black">
@@ -312,7 +389,30 @@ export const OrdersTable = () => {
                         <Loader2 className="h-3 w-3 animate-spin text-primary" />
                         Saving...
                       </div>
-                    ) : (
+                    ) : (order.status?.toLowerCase() === "cancelled" || order.status?.toLowerCase() === "canceled") ? (
+                      <Badge className={cn(
+                        "h-8 text-[10px] font-black uppercase px-3 rounded-lg border-2 flex items-center gap-2",
+                        "bg-red-100 text-red-700 border-red-200"
+                      )}>
+                        <XCircle className="h-3.5 w-3.5" />
+                        Cancelled
+                      </Badge>
+                    ) : order.status?.toLowerCase() === "return_requested" ? (
+                      <div className="space-y-1">
+                        <Badge className={cn(
+                          "h-8 text-[10px] font-black uppercase px-3 rounded-lg border-2 flex items-center gap-2",
+                          "bg-orange-100 text-orange-700 border-orange-200"
+                        )}>
+                          <Package className="h-3.5 w-3.5" />
+                          Return Requested
+                        </Badge>
+                        {order.return_reason && (
+                          <p className="text-[10px] text-muted-foreground italic px-1 max-w-[140px] leading-tight">
+                            Reason: {order.return_reason}
+                          </p>
+                        )}
+                      </div>
+                    ) : ["pending", "processing", "shipped", "delivered"].includes(order.status?.toLowerCase() || "") ? (
                       <Select
                         defaultValue={order.status}
                         onValueChange={(value) => handleStatusUpdate(order.id, value)}
@@ -334,6 +434,10 @@ export const OrdersTable = () => {
                           <SelectItem value="cancelled" className="text-xs font-bold text-red-700">Cancelled</SelectItem>
                         </SelectContent>
                       </Select>
+                    ) : (
+                      <Badge className="h-8 text-[10px] font-black uppercase px-3 rounded-lg border-2 bg-gray-200 text-gray-800 border-gray-300 flex items-center gap-2">
+                        {order.status}
+                      </Badge>
                     )}
                   </div>
                 </TableCell>
@@ -349,14 +453,14 @@ export const OrdersTable = () => {
                       View Details
                     </Button>
 
-                    {(order.status === "delivered" || order.status === "cancelled") && (
+                    {(order.status?.toLowerCase() === "return_approved" || order.status?.toLowerCase() === "return_declined") && (
                       <Button
                         variant="ghost"
                         size="icon"
                         onClick={() => handleDeleteOrder(order.id)}
                         disabled={updatingId === order.id}
                         className="h-8 w-8 text-red-500 hover:bg-red-50 hover:text-red-700 transition-colors"
-                        title="Delete Order"
+                        title="Delete Order Record"
                       >
                         {updatingId === order.id ? (
                           <Loader2 className="h-4 w-4 animate-spin" />
@@ -457,6 +561,55 @@ export const OrdersTable = () => {
                   ))}
                 </div>
               </div>
+
+              {/* Return Management Section */}
+              {selectedOrder?.status?.toLowerCase() === 'return_requested' && (
+                <div className="p-6 rounded-2xl bg-orange-50 border-2 border-orange-200 space-y-4">
+                  <div className="flex items-center gap-2 text-orange-800 font-black uppercase tracking-widest text-xs">
+                    <Package className="h-4 w-4" /> Return Management
+                  </div>
+                  
+                  <div className="bg-white p-4 rounded-xl border border-orange-100 shadow-sm">
+                    <p className="text-xs text-muted-foreground uppercase font-bold mb-1">Customer's Reason:</p>
+                    <p className="text-sm text-brand-black italic">"{selectedOrder.return_reason || "No reason provided."}"</p>
+                  </div>
+
+                  <div className="flex gap-3">
+                    <Button 
+                      className="flex-1 bg-green-500 hover:bg-green-600 text-white font-black rounded-xl h-11"
+                      onClick={() => handleReturnAction(selectedOrder.id, 'approve')}
+                      disabled={updatingId === selectedOrder.id}
+                    >
+                      Approve Return
+                    </Button>
+                    <Button 
+                      className="flex-1 bg-red-500 hover:bg-red-600 text-white font-black rounded-xl h-11"
+                      onClick={() => handleReturnAction(selectedOrder.id, 'decline')}
+                      disabled={updatingId === selectedOrder.id}
+                    >
+                      Decline Return
+                    </Button>
+                  </div>
+                </div>
+              )}
+
+              {(selectedOrder?.status?.toLowerCase() === 'return_approved' || selectedOrder?.status?.toLowerCase() === 'return_declined') && (
+                <div className={cn(
+                  "p-6 rounded-2xl border-2 space-y-4",
+                  selectedOrder.status?.toLowerCase() === 'return_approved' ? "bg-green-50 border-green-200" : "bg-red-50 border-red-200"
+                )}>
+                   <div className={cn(
+                     "font-black uppercase tracking-widest text-xs flex items-center gap-2",
+                     selectedOrder.status?.toLowerCase() === 'return_approved' ? "text-green-800" : "text-red-800"
+                   )}>
+                     <CheckCircle2 className="h-4 w-4" /> Return {selectedOrder.status?.toLowerCase() === 'return_approved' ? 'Approved' : 'Declined'}
+                   </div>
+                   <div className="bg-white p-4 rounded-xl border shadow-sm">
+                     <p className="text-xs text-muted-foreground uppercase font-bold mb-1">Admin Note:</p>
+                     <p className="text-sm text-brand-black italic">"{selectedOrder.admin_return_note || "No note provided."}"</p>
+                   </div>
+                </div>
+              )}
 
               {/* Total Summary */}
               <div className="p-6 rounded-2xl bg-brand-black text-white flex items-center justify-between shadow-xl">

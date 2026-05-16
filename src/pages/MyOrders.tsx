@@ -7,6 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Link } from "react-router-dom";
 import { cn } from "@/lib/utils";
+import { toast } from "sonner";
 
 interface OrderItem {
   id: string;
@@ -23,10 +24,13 @@ interface OrderItem {
 interface Order {
   id: string;
   created_at: string;
+  updated_at?: string;
   total_price: number;
   status: string;
   tracking_id?: string;
   tracking_url?: string;
+  return_reason?: string;
+  admin_return_note?: string;
   order_items: OrderItem[];
 }
 
@@ -69,9 +73,92 @@ const MyOrders = () => {
       setOrders(data || []);
     } catch (error) {
       console.error("Error fetching orders:", error);
+      toast.error("Failed to load orders. Please try again later.");
     } finally {
       setIsLoading(false);
     }
+  };
+
+  const handleCancelOrder = async (orderId: string) => {
+    const isConfirmed = window.confirm("Are you sure you want to cancel this order? This action cannot be undone.");
+    if (!isConfirmed) {
+      return; // Stop the function completely if they click 'Cancel'
+    }
+
+    // B. Optimistic Update
+    setOrders(prev => prev.map(o => o.id === orderId ? { ...o, status: 'cancelled' } : o));
+
+    try {
+      // C. Database Call
+      const { data, error } = await supabase
+        .from("orders")
+        .update({ status: "cancelled" })
+        .eq("id", orderId)
+        .select();
+
+      console.error("SUPABASE CANCEL RESULT: ", { data, error });
+
+      // D. Error Reversion
+      if (error) {
+        console.error("CANCEL ERROR:", error);
+        toast.error("Failed to cancel order: " + error.message);
+        fetchOrders(); // Revert the optimistic update by fetching the truth
+        return;
+      }
+
+      // E. Success
+      toast.success("Order cancelled successfully");
+    } catch (error: any) {
+      console.error("CANCEL ERROR:", error);
+      toast.error("Failed to cancel order: " + (error.message || "Unknown error"));
+      fetchOrders(); // Revert
+    }
+  };
+
+  const handleReturnOrder = async (orderId: string) => {
+    const reason = window.prompt("Please explain why you are returning this item. Note: Shipping charges will not be refunded.");
+    
+    if (reason === null) return; // User clicked Cancel
+    
+    if (reason.trim() === '') {
+      toast.error("A return reason is required to process your request.");
+      return;
+    }
+
+    // Optimistic Update
+    setOrders(prev => prev.map(o => o.id === orderId ? { ...o, status: 'return_requested', return_reason: reason } : o));
+
+    try {
+      const { error } = await supabase
+        .from("orders")
+        .update({ 
+          status: "return_requested",
+          return_reason: reason 
+        })
+        .eq("id", orderId);
+
+      if (error) {
+        console.error("RETURN ERROR:", error);
+        toast.error("Failed to request return: " + error.message);
+        fetchOrders(); // Revert
+        return;
+      }
+
+      toast.success("Return requested. Support will contact you soon.");
+    } catch (error: any) {
+      console.error("RETURN ERROR:", error);
+      toast.error("Failed to request return: " + (error.message || "Unknown error"));
+      fetchOrders(); // Revert
+    }
+  };
+
+  const isWithinReturnWindow = (updatedAt?: string) => {
+    if (!updatedAt) return true; // Default to true if timestamp missing
+    const deliveryDate = new Date(updatedAt);
+    const now = new Date();
+    const diffInTime = now.getTime() - deliveryDate.getTime();
+    const diffInDays = diffInTime / (1000 * 3600 * 24);
+    return diffInDays <= 5;
   };
 
   useEffect(() => {
@@ -131,7 +218,10 @@ const MyOrders = () => {
       case "processing": return "Your order is processed and will be shipped sooner.";
       case "shipped": return "To be delivered soon.";
       case "delivered": return "Delivered successfully.";
-      case "cancelled": return "Order Cancelled.";
+      case "cancelled": return "Cancelled by customer";
+      case "return_requested": return "Return initiated. Support will contact you.";
+      case "return_approved": return "Return Request Approved.";
+      case "return_declined": return "Return Request Declined.";
       default: return "";
     }
   };
@@ -143,6 +233,9 @@ const MyOrders = () => {
       case "shipped": return "bg-purple-100 text-purple-700 border-purple-200";
       case "delivered": return "bg-green-100 text-green-700 border-green-200";
       case "cancelled": return "bg-red-100 text-red-700 border-red-200";
+      case "return_requested": return "bg-orange-100 text-orange-700 border-orange-200";
+      case "return_approved": return "bg-green-100 text-green-700 border-green-200";
+      case "return_declined": return "bg-red-100 text-red-700 border-red-200";
       default: return "bg-gray-100 text-gray-700 border-gray-200";
     }
   };
@@ -154,6 +247,9 @@ const MyOrders = () => {
       case "shipped": return <Truck className="h-5 w-5 text-purple-500" />;
       case "delivered": return <CheckCircle2 className="h-5 w-5 text-green-500" />;
       case "cancelled": return <XCircle className="h-5 w-5 text-red-500" />;
+      case "return_requested": return <Package className="h-5 w-5 text-amber-500" />;
+      case "return_approved": return <CheckCircle2 className="h-5 w-5 text-green-500" />;
+      case "return_declined": return <XCircle className="h-5 w-5 text-red-500" />;
       default: return null;
     }
   };
@@ -220,16 +316,53 @@ const MyOrders = () => {
                           "font-black px-3 py-0.5 rounded-full capitalize text-[10px]",
                           getStatusColor(order?.status)
                         )}>
-                          {order?.status === "processing" ? "Processed" : (order?.status || "Unknown")}
+                          {order.status?.toLowerCase() === "processing" ? "Processed" : 
+                           order.status?.toLowerCase() === "cancelled" ? "Cancelled by customer" : 
+                           order.status?.toLowerCase() === "return_requested" ? "Return Requested" : 
+                           order.status?.toLowerCase() === "return_approved" ? "Return Approved" : 
+                           order.status?.toLowerCase() === "return_declined" ? "Return Declined" : 
+                           (order?.status || "Unknown")}
                         </Badge>
                       </div>
+
+                      {order.admin_return_note && (order.status?.toLowerCase() === 'return_approved' || order.status?.toLowerCase() === 'return_declined') && (
+                        <div className={cn(
+                          "mt-2 p-3 bg-gray-50 border-l-4 rounded-md text-sm",
+                          order.status?.toLowerCase() === 'return_approved' ? "border-green-500" : "border-red-500"
+                        )}>
+                          <p className="font-bold text-brand-black mb-1">Message from Support:</p>
+                          <p className="text-muted-foreground italic leading-snug">{order.admin_return_note}</p>
+                        </div>
+                      )}
                       <h3 className="text-xl font-black text-brand-black leading-tight">
                         {getStatusNote(order?.status)}
                       </h3>
                     </div>
                   </div>
                   
-                  <div className="flex items-center gap-6">
+                  <div className="flex flex-wrap items-center gap-4">
+                    <div className="flex gap-2">
+                      {(order.status?.toLowerCase() === "pending" || order.status?.toLowerCase() === "processing") ? (
+                        <Button 
+                          variant="outline" 
+                          size="sm"
+                          onClick={() => handleCancelOrder(order.id)}
+                          className="border-red-200 text-red-600 hover:bg-red-50 hover:text-red-700 font-bold rounded-xl h-10 px-4"
+                        >
+                          Cancel Order
+                        </Button>
+                      ) : order.status?.toLowerCase() === "delivered" ? (
+                        <Button 
+                          variant="outline" 
+                          size="sm"
+                          onClick={() => handleReturnOrder(order.id)}
+                          className="border-brand-black/20 text-brand-black hover:bg-gray-50 font-bold rounded-xl h-10 px-4"
+                        >
+                          Return Order
+                        </Button>
+                      ) : null}
+                    </div>
+
                     <div className="text-right">
                       <p className="text-xs uppercase tracking-widest text-muted-foreground font-black mb-1">Total</p>
                       <p className="text-2xl font-black text-primary">Rs. {(order?.total_price || 0).toFixed(2)}</p>
@@ -243,76 +376,76 @@ const MyOrders = () => {
                       {(order?.status || "").toLowerCase() === "delivered" ? "Rate Your Items" : "Items"}
                     </p>
                     
-                    {(order?.status || "").toLowerCase() === "delivered" ? (
-                      <div className="space-y-4">
-                        {order.order_items?.map((item) => (
-                          <div key={item.id} className="flex items-center justify-between gap-4 p-4 rounded-2xl bg-gray-50/50 border border-brand-black/5">
-                            <div className="flex items-center gap-4">
-                              <div className="h-14 w-14 rounded-xl overflow-hidden border bg-white shadow-sm">
-                                <img 
-                                  src={item.products?.image_url || ""} 
-                                  alt={item.products?.name || "Product"} 
-                                  className="h-full w-full object-cover"
-                                />
-                              </div>
-                              <div className="space-y-1">
-                                <p className="text-sm font-bold text-brand-black line-clamp-1">{item.products?.name || "Unknown Product"}</p>
-                                {item.is_rated === true ? (
-                                  <Badge className="bg-green-100 text-green-700 border-green-200 text-[10px] font-black uppercase">
-                                    Rated
-                                  </Badge>
-                                ) : (
-                                  <p className="text-[10px] text-primary font-black uppercase tracking-tighter">
-                                    ⭐ Rate & Earn 5 Points (Permanent Offer)
-                                  </p>
-                                )}
-                              </div>
+                    <div className="space-y-3">
+                      {order.order_items?.map((item) => (
+                        <Link 
+                          key={item.id}
+                          to={`/product/${item.product_id}`}
+                          className="flex items-center justify-between gap-4 p-3 rounded-2xl hover:bg-gray-50 transition-all -mx-2 group/item border border-transparent hover:border-brand-black/5"
+                        >
+                          <div className="flex items-center gap-4">
+                            <div className="h-14 w-14 rounded-xl overflow-hidden border bg-white shadow-sm flex-shrink-0 group-hover/item:shadow-md transition-all">
+                              <img 
+                                src={item.products?.image_url || ""} 
+                                alt={item.products?.name || "Product"} 
+                                className="h-full w-full object-cover transition-transform group-hover/item:scale-110"
+                              />
                             </div>
-                            
-                            {item.is_rated !== true && (
-                              <Button 
-                                size="sm"
-                                onClick={() => {
-                                  if (!item.product_id || !item.id) {
-                                    toast.error("Missing item information. Please refresh.");
-                                    return;
-                                  }
-                                  setSelectedOrderItem({
-                                    productId: item.product_id,
-                                    productName: item.products?.name || "Product",
-                                    orderItemId: item.id
-                                  });
-                                  setReviewModalOpen(true);
-                                }}
-                                className="bg-brand-black hover:bg-brand-black/90 text-white font-bold rounded-xl text-xs px-4"
-                              >
-                                Rate Product
-                              </Button>
+                            <div className="space-y-1">
+                              <p className="text-sm font-bold text-brand-black line-clamp-1 group-hover/item:text-primary transition-colors">
+                                {item.products?.name || "Unknown Product"}
+                              </p>
+                              <div className="flex items-center gap-3">
+                                <p className="text-xs font-medium text-muted-foreground">
+                                  Qty: <span className="text-brand-black font-bold">{item.quantity}</span>
+                                </p>
+                                <span className="text-muted-foreground/30">•</span>
+                                <p className="text-xs font-bold text-primary">
+                                  Rs. {(item.price || 0).toFixed(2)}
+                                </p>
+                              </div>
+                              {(order?.status || "").toLowerCase() === "delivered" && item.is_rated !== true && (
+                                <p className="text-[10px] text-primary font-black uppercase tracking-tighter animate-pulse">
+                                  ⭐ Rate & Earn 5 Points
+                                </p>
+                              )}
+                            </div>
+                          </div>
+                          
+                          <div className="flex items-center gap-3">
+                            {(order?.status || "").toLowerCase() === "delivered" && (
+                              item.is_rated === true ? (
+                                <Badge className="bg-green-100 text-green-700 border-green-200 text-[10px] font-black uppercase whitespace-nowrap">
+                                  Rated
+                                </Badge>
+                              ) : (
+                                <Button 
+                                  size="sm"
+                                  onClick={(e) => {
+                                    e.preventDefault();
+                                    e.stopPropagation();
+                                    if (!item.product_id || !item.id) {
+                                      toast.error("Missing item information. Please refresh.");
+                                      return;
+                                    }
+                                    setSelectedOrderItem({
+                                      productId: item.product_id,
+                                      productName: item.products?.name || "Product",
+                                      orderItemId: item.id
+                                    });
+                                    setReviewModalOpen(true);
+                                  }}
+                                  className="bg-brand-black hover:bg-primary text-white font-bold rounded-xl text-[10px] px-3 h-8 shadow-sm transition-all hover:scale-105"
+                                >
+                                  Rate
+                                </Button>
+                              )
                             )}
+                            <ArrowRight className="h-4 w-4 text-muted-foreground opacity-0 group-hover/item:opacity-100 transition-all translate-x-[-10px] group-hover/item:translate-x-0" />
                           </div>
-                        ))}
-                      </div>
-                    ) : (
-                      <div className="flex -space-x-4">
-                        {order.order_items?.map((item) => (
-                          <div 
-                            key={item.id} 
-                            className="h-16 w-16 rounded-2xl border-4 border-white overflow-hidden shadow-sm bg-muted ring-1 ring-brand-black/5"
-                          >
-                            <img 
-                              src={item.products?.image_url || ""} 
-                              alt={item.products?.name || "Product"} 
-                              className="h-full w-full object-cover"
-                            />
-                          </div>
-                        ))}
-                        {(order.order_items?.length || 0) > 3 && (
-                          <div className="h-16 w-16 rounded-2xl border-4 border-white bg-brand-black flex items-center justify-center text-white text-xs font-black shadow-sm">
-                            +{(order.order_items?.length || 0) - 3}
-                          </div>
-                        )}
-                      </div>
-                    )}
+                        </Link>
+                      ))}
+                    </div>
                   </div>
 
                   {["pending", "processing", "shipped"].includes((order?.status || "").toLowerCase()) && (
