@@ -1,31 +1,13 @@
-import { useEffect, useState } from "react";
-import { Navigate, useLocation } from "react-router-dom";
-import { supabase } from "@/utils/supabase/client";
-import { User } from "@supabase/supabase-js";
+import { RedirectToSignIn, useAuth } from "@clerk/clerk-react";
 
 interface UserGuardProps {
   children: React.ReactNode;
 }
 
 export const UserGuard = ({ children }: UserGuardProps) => {
-  const [user, setUser] = useState<User | null | undefined>(undefined);
-  const location = useLocation();
+  const { isLoaded, userId } = useAuth();
 
-  useEffect(() => {
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      setUser(session?.user ?? null);
-    });
-
-    const {
-      data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, session) => {
-      setUser(session?.user ?? null);
-    });
-
-    return () => subscription.unsubscribe();
-  }, []);
-
-  if (user === undefined) {
+  if (!isLoaded) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-background">
         <div className="h-10 w-10 animate-spin rounded-full border-4 border-primary border-t-transparent shadow-lg" />
@@ -33,9 +15,8 @@ export const UserGuard = ({ children }: UserGuardProps) => {
     );
   }
 
-  if (user === null) {
-    // Save the attempted path to redirect back after login
-    return <Navigate to={`/?auth=login&redirect=${encodeURIComponent(location.pathname)}`} replace />;
+  if (!userId) {
+    return <RedirectToSignIn />;
   }
 
   return <>{children}</>;

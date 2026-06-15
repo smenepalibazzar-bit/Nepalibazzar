@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
-import { supabase } from "@/utils/supabase/client";
+import { query } from "@/lib/db";
+import { useUser } from "@clerk/clerk-react";
 import {
   Dialog,
   DialogContent,
@@ -52,21 +53,17 @@ export const CheckoutModal = ({
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
   const [city, setCity] = useState("");
+  const { user } = useUser();
 
   useEffect(() => {
     if (open && step === 2) {
       const fetchUserData = async () => {
-        const { data: { user } } = await supabase.auth.getUser();
         if (user) {
-          setEmail(user.email || "");
-          setPhone(user.user_metadata?.mobile_number || "");
+          setEmail(user.primaryEmailAddress?.emailAddress || "");
           
           // Fetch saved addresses
-          const { data: addresses } = await supabase
-            .from("user_addresses")
-            .select("*")
-            .eq("user_id", user.id)
-            .order("is_default", { ascending: false });
+          const result = await query("SELECT * FROM user_addresses WHERE user_id = $1 ORDER BY is_default DESC", [user.id]);
+          const addresses = result.rows;
           
           if (addresses && addresses.length > 0) {
             setSavedAddresses(addresses);
@@ -108,77 +105,46 @@ export const CheckoutModal = ({
 
     try {
       setIsProcessing(true);
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session) throw new Error("Not logged in");
+      if (!user) throw new Error("Not logged in");
 
       // Save new address if applicable
       if (selectedAddressId === "new") {
         try {
-          const { error: addrError } = await supabase.from("user_addresses").insert({
-            user_id: session.user.id,
-            full_address: shippingAddress,
-            city: city,
-            phone: phone,
-            is_default: savedAddresses.length === 0
-          });
-          if (addrError) throw addrError;
+          await query(
+            "INSERT INTO user_addresses (user_id, full_address, city, phone, is_default) VALUES ($1, $2, $3, $4, $5)",
+            [user.id, shippingAddress, city, phone, savedAddresses.length === 0]
+          );
         } catch (err) {
           console.error("Failed to auto-save new address:", err);
         }
       }
 
-      const { data: order, error: orderError } = await (supabase
-        .from("orders")
-        .insert({
-          user_id: session.user.id,
-          total_price: finalTotal,
-          shipping_address: `${shippingAddress}, ${city}`,
-          payment_method: "COD",
-          customer_name: fullName,
-          customer_phone: phone,
-          status: "pending"
-        }) as any)
-        .setHeader("Authorization", `Bearer ${session.access_token}`)
-        .select()
-        .single();
+      // Ensure user profile exists to satisfy foreign key constraint
+      await query(
+        "INSERT INTO profiles (id, email, full_name) VALUES ($1, $2, $3) ON CONFLICT (id) DO NOTHING",
+        [user.id, user.primaryEmailAddress?.emailAddress || "", user.fullName || fullName]
+      );
 
-      if (orderError) throw orderError;
+      const orderResult = await query(
+        "INSERT INTO orders (user_id, total_price, shipping_address, payment_method, customer_name, customer_phone, status) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id",
+        [user.id, finalTotal, `${shippingAddress}, ${city}`, "COD", fullName, phone, "pending"]
+      );
+      
+      const orderId = orderResult.rows[0].id;
 
       // 2. Insert into order_items table
-      const { data: { session: currentSession } } = await supabase.auth.getSession();
-      if (!currentSession) throw new Error("Session lost");
-
-      const orderItemsToInsert = checkoutItems.map(item => ({
-        order_id: order.id,
-        product_id: item.id,
-        quantity: item.quantity,
-        price: item.price,
-      }));
-
-      const { error: itemsError } = await (supabase
-        .from("order_items")
-        .insert(orderItemsToInsert) as any)
-        .setHeader("Authorization", `Bearer ${currentSession.access_token}`);
-
-      if (itemsError) throw itemsError;
-
-      // 3. Trigger Email Notification
-      try {
-        await supabase.functions.invoke("send-order-email", {
-          body: {
-            orderId: order.id,
-            totalPrice: finalTotal,
-            customerEmail: session.user.email,
-            customerMobile: phone || "Not provided",
-            items: checkoutItems.map(i => ({ name: i.name, quantity: i.quantity, price: i.price }))
-          }
-        });
-      } catch (emailError) {
-        console.error("Email notification failed:", emailError);
+      for (const item of checkoutItems) {
+        await query(
+          "INSERT INTO order_items (order_id, product_id, quantity, price) VALUES ($1, $2, $3, $4)",
+          [orderId, item.id, item.quantity, item.price]
+        );
       }
 
+      // 3. Trigger Email Notification (Commented out as the previous edge function is no longer available)
+      // TODO: Implement email sending through an external provider (e.g. Resend, Sendgrid)
+      
       toast.success("Order placed successfully!", {
-        description: `Order ID: ${order.id.slice(0, 8)}...`,
+        description: `Order ID: ${orderId.slice(0, 8)}...`,
         icon: <PackageCheck className="h-5 w-5 text-green-500" />,
       });
 
@@ -234,7 +200,7 @@ export const CheckoutModal = ({
                       <h3 className="text-sm font-bold text-brand-black line-clamp-1">{item.name}</h3>
                       <div className="flex items-center justify-between mt-1">
                         <span className="text-xs font-bold px-2 py-0.5 bg-muted rounded uppercase">Qty: {item.quantity}</span>
-                        <p className="text-sm font-black text-primary">Rs. {(item.price * item.quantity).toFixed(2)}</p>
+                        <p className="text-sm font-black text-primary">Rs. {(Number(item.price) * Number(item.quantity)).toFixed(2)}</p>
                       </div>
                     </div>
                   </div>
@@ -244,15 +210,15 @@ export const CheckoutModal = ({
               <div className="space-y-3 p-4 rounded-xl bg-orange-50/30 border border-primary/10">
                 <div className="flex justify-between text-sm">
                   <span className="text-muted-foreground">Subtotal</span>
-                  <span className="font-medium text-brand-black">Rs. {subtotal.toFixed(2)}</span>
+                  <span className="font-medium text-brand-black">Rs. {Number(subtotal).toFixed(2)}</span>
                 </div>
                 <div className="flex justify-between text-sm">
                   <span className="text-muted-foreground">Shipping</span>
-                  <span className="text-brand-black font-medium">Rs. {SHIPPING_FEE.toFixed(2)}</span>
+                  <span className="text-brand-black font-medium">Rs. {Number(SHIPPING_FEE).toFixed(2)}</span>
                 </div>
                 <div className="pt-3 border-t border-primary/10 flex justify-between items-center">
                   <span className="text-lg font-bold text-brand-black">Total</span>
-                  <span className="text-2xl font-black text-primary">Rs. {finalTotal.toFixed(2)}</span>
+                  <span className="text-2xl font-black text-primary">Rs. {Number(finalTotal).toFixed(2)}</span>
                 </div>
               </div>
             </div>
@@ -281,10 +247,16 @@ export const CheckoutModal = ({
                     <Input value={email} readOnly className="bg-muted/50 border-brand-black/5 cursor-not-allowed" />
                   </div>
                   <div className="space-y-2">
-                    <Label className="text-brand-black font-bold flex items-center gap-2 opacity-60">
+                    <Label className="text-brand-black font-bold flex items-center gap-2">
                       <Phone className="h-4 w-4 text-primary" /> Phone
                     </Label>
-                    <Input value={phone} readOnly className="bg-muted/50 border-brand-black/5 cursor-not-allowed" />
+                    <Input 
+                      value={phone} 
+                      onChange={(e) => setPhone(e.target.value)} 
+                      placeholder="Enter phone number"
+                      required
+                      className="border-brand-black/10 focus:border-primary" 
+                    />
                   </div>
                 </div>
 

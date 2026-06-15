@@ -26,7 +26,7 @@
 - **Build Tool**: [Vite](https://vitejs.dev/)
 - **Styling**: [Tailwind CSS](https://tailwindcss.com/)
 - **UI Components**: [shadcn/ui](https://ui.shadcn.com/)
-- **Backend/Database**: [Supabase](https://supabase.com/) (PostgreSQL + Realtime + Auth)
+- **Backend/Database**: [Neon DB](https://neon.tech/) (PostgreSQL) + [Clerk](https://clerk.com/) (Auth)
 - **Icons**: [Lucide React](https://lucide.dev/)
 - **Toast Notifications**: [Sonner](https://sonner.stevenly.me/)
 
@@ -52,10 +52,11 @@
    ```
 
 3. **Environment Setup**:
-   Create a `.env` file in the root directory and add your Supabase credentials:
+   Create a `.env` file in the root directory and add your Clerk and Neon DB credentials:
    ```env
-   VITE_SUPABASE_URL=your_supabase_url
-   VITE_SUPABASE_ANON_KEY=your_supabase_anon_key
+   VITE_CLERK_PUBLISHABLE_KEY=your_clerk_publishable_key
+   CLERK_SECRET_KEY=your_clerk_secret_key
+   VITE_NEON_DB_URL=your_neon_db_url
    ```
 
 4. **Run the development server**:

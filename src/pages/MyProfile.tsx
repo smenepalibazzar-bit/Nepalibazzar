@@ -1,5 +1,6 @@
 import { useEffect, useState, useRef } from "react";
-import { supabase } from "@/utils/supabase/client";
+import { useUser } from "@clerk/clerk-react";
+import { query } from "@/lib/db";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -47,56 +48,46 @@ const MyProfile = () => {
   });
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  const { user, isLoaded } = useUser();
+
   useEffect(() => {
-    fetchProfileData();
-    fetchAddresses();
-  }, []);
+    if (isLoaded && user) {
+      fetchProfileData();
+      fetchAddresses();
+    }
+  }, [isLoaded, user]);
 
   const fetchAddresses = async () => {
-    const { data: { user } } = await supabase.auth.getUser();
     if (!user) return;
-
-    const { data } = await supabase
-      .from("user_addresses")
-      .select("*")
-      .eq("user_id", user.id)
-      .order("is_default", { ascending: false });
-    
-    setAddresses(data || []);
+    try {
+      const result = await query("SELECT * FROM user_addresses WHERE user_id = $1 ORDER BY is_default DESC", [user.id]);
+      setAddresses(result.rows || []);
+    } catch (err) {
+      console.error("Error fetching addresses:", err);
+    }
   };
 
   const fetchProfileData = async () => {
     try {
-      const { data: { user } } = await supabase.auth.getUser();
       if (!user) return;
 
       // 1. Fetch Profile
-      const { data: profileData, error: profileError } = await supabase
-        .from("profiles")
-        .select("*")
-        .eq("id", user.id)
-        .single();
-
-      if (profileError && profileError.code !== "PGRST116") {
-        throw profileError;
-      }
+      const profileResult = await query("SELECT * FROM profiles WHERE id = $1", [user.id]);
+      const profileData = profileResult.rows[0];
 
       // 2. Fetch Rewards
-      const { data: rewardsData } = await supabase
-        .from("user_rewards")
-        .select("points")
-        .eq("user_id", user.id)
-        .single();
+      const rewardsResult = await query("SELECT points FROM user_rewards WHERE user_id = $1", [user.id]);
+      const rewardsData = rewardsResult.rows[0];
 
       if (profileData) {
         setProfile({
           full_name: profileData.full_name || "",
-          email: profileData.email || user.email || "",
+          email: profileData.email || user.primaryEmailAddress?.emailAddress || "",
           phone: profileData.phone || "",
           avatar_url: profileData.avatar_url || "",
         });
       } else {
-        setProfile(prev => ({ ...prev, email: user.email || "" }));
+        setProfile(prev => ({ ...prev, email: user.primaryEmailAddress?.emailAddress || "" }));
       }
 
       if (rewardsData) {
@@ -118,48 +109,26 @@ const MyProfile = () => {
       return;
     }
 
-    let publicUrl = "";
-
-    // 1. STEP ONE: Storage Upload
     try {
-      const { data: { user } } = await supabase.auth.getUser();
       if (!user) throw new Error("User session not found");
 
-      const filePath = `${user.id}/${Date.now()}-${file.name}`;
-      const { error: uploadError } = await supabase.storage
-        .from("avatars")
-        .upload(filePath, file, { upsert: true });
-
-      if (uploadError) throw uploadError;
-
-      const { data } = supabase.storage.from("avatars").getPublicUrl(filePath);
-      publicUrl = data.publicUrl;
+      const reader = new FileReader();
+      reader.onloadend = async () => {
+        const base64String = reader.result as string;
+        
+        await query(
+          "INSERT INTO profiles (id, avatar_url, email, full_name) VALUES ($2, $1, $3, $4) ON CONFLICT (id) DO UPDATE SET avatar_url = EXCLUDED.avatar_url",
+          [base64String, user.id, user.primaryEmailAddress?.emailAddress || "", user.fullName || ""]
+        );
+        
+        setProfile(prev => ({ ...prev, avatar_url: base64String }));
+        toast.success("Avatar updated successfully!");
+        setUploading(false);
+      };
+      reader.readAsDataURL(file);
     } catch (error: any) {
-      console.error("STORAGE ERROR:", error);
+      console.error("AVATAR UPLOAD ERROR:", error);
       toast.error("Failed to upload image");
-      setUploading(false);
-      return; // ABORT: Do not proceed to database save if storage fails
-    }
-
-    // 2. STEP TWO: Database Upsert
-    try {
-      const { data: { user } } = await supabase.auth.getUser();
-      const { error: upsertError } = await supabase
-        .from("profiles")
-        .upsert({
-          id: user?.id,
-          avatar_url: publicUrl,
-          updated_at: new Date().toISOString(),
-        });
-
-      if (upsertError) throw upsertError;
-
-      setProfile(prev => ({ ...prev, avatar_url: publicUrl }));
-      toast.success("Avatar updated successfully!");
-    } catch (error: any) {
-      console.error("DATABASE ERROR:", error);
-      toast.error("Failed to save profile text");
-    } finally {
       setUploading(false);
     }
   };
@@ -167,17 +136,12 @@ const MyProfile = () => {
   const handleAddAddress = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      const { data: { user } } = await supabase.auth.getUser();
       if (!user) return;
 
-      const { error } = await supabase
-        .from("user_addresses")
-        .insert({
-          user_id: user.id,
-          ...newAddress
-        });
-
-      if (error) throw error;
+      await query(
+        "INSERT INTO user_addresses (user_id, full_address, city, phone, is_default) VALUES ($1, $2, $3, $4, $5)",
+        [user.id, newAddress.full_address, newAddress.city, newAddress.phone, newAddress.is_default]
+      );
       
       toast.success("Address added successfully!");
       setAddressModalOpen(false);
@@ -193,39 +157,15 @@ const MyProfile = () => {
     try {
       setSaving(true);
       
-      // 1. Fresh Session Check
-      const { data: { session } } = await supabase.auth.getSession();
-      const user = session?.user;
       if (!user) {
         toast.error("No authenticated user found");
         throw new Error("No authenticated user found");
       }
 
-      // 2. Explicit Payload Construction
-      const profileData: any = {
-        id: user.id, // CRITICAL: This exact key must exist to pass RLS
-        full_name: profile.full_name || '',
-        phone: profile.phone || '',
-        updated_at: new Date().toISOString()
-      };
-
-      // Only append avatar_url if we actually have one to avoid wiping it
-      if (profile.avatar_url) {
-        profileData.avatar_url = profile.avatar_url;
-      }
-
-      // 3. Debugging Log
-      console.log('Sending Profile Data:', profileData);
-
-      // 4. The Upsert
-      const { error } = await supabase
-        .from('profiles')
-        .upsert(profileData);
-
-      if (error) {
-        console.error("Profile Upsert Error Details:", error);
-        throw error;
-      }
+      await query(
+        "INSERT INTO profiles (id, full_name, phone, email) VALUES ($3, $1, $2, $4) ON CONFLICT (id) DO UPDATE SET full_name = EXCLUDED.full_name, phone = EXCLUDED.phone",
+        [profile.full_name, profile.phone, user.id, user.primaryEmailAddress?.emailAddress || ""]
+      );
       
       toast.success("Profile updated successfully!");
     } catch (error: any) {

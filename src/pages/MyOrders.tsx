@@ -1,5 +1,6 @@
 import { useState, useEffect } from "react";
-import { supabase } from "@/utils/supabase/client";
+import { query } from "@/lib/db";
+import { useAuth } from "@clerk/clerk-react";
 import { format, addDays } from "date-fns";
 import { Loader2, ShoppingBag, Package, Truck, CheckCircle2, Clock, XCircle, ArrowRight, ExternalLink, Star } from "lucide-react";
 import { ReviewModal } from "@/components/sastocart/ReviewModal";
@@ -31,6 +32,8 @@ interface Order {
   tracking_url?: string;
   return_reason?: string;
   admin_return_note?: string;
+  return_status?: string;
+  admin_return_message?: string;
   order_items: OrderItem[];
 }
 
@@ -44,33 +47,35 @@ const MyOrders = () => {
     orderItemId: string;
   } | null>(null);
 
+  const { userId } = useAuth();
+
   const fetchOrders = async () => {
     try {
       setIsLoading(true);
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session) return;
+      if (!userId) return;
 
-      const { data, error } = await supabase
-        .from("orders")
-        .select(`
-          *,
-          order_items (
-            id,
-            quantity,
-            price,
-            product_id,
-            is_rated,
-            products (
-              name,
-              image_url
-            )
-          )
-        `)
-        .eq("user_id", session.user.id)
-        .order("created_at", { ascending: false });
+      const result = await query(`
+        SELECT 
+          o.*,
+          COALESCE(
+            (SELECT json_agg(
+              json_build_object(
+                'id', oi.id,
+                'quantity', oi.quantity,
+                'price', oi.price,
+                'product_id', oi.product_id,
+                'is_rated', oi.is_rated,
+                'products', (SELECT json_build_object('name', p.name, 'image_url', p.image_url) FROM products p WHERE p.id = oi.product_id)
+              )
+            ) FROM order_items oi WHERE oi.order_id = o.id),
+            '[]'
+          ) as order_items
+        FROM orders o
+        WHERE o.user_id = $1
+        ORDER BY o.created_at DESC
+      `, [userId]);
 
-      if (error) throw error;
-      setOrders(data || []);
+      setOrders(result.rows as Order[]);
     } catch (error) {
       console.error("Error fetching orders:", error);
       toast.error("Failed to load orders. Please try again later.");
@@ -90,20 +95,14 @@ const MyOrders = () => {
 
     try {
       // C. Database Call
-      const { data, error } = await supabase
-        .from("orders")
-        .update({ status: "cancelled" })
-        .eq("id", orderId)
-        .select();
-
-      console.error("SUPABASE CANCEL RESULT: ", { data, error });
+      const result = await query(
+        "UPDATE orders SET status = 'cancelled' WHERE id = $1 RETURNING *",
+        [orderId]
+      );
 
       // D. Error Reversion
-      if (error) {
-        console.error("CANCEL ERROR:", error);
-        toast.error("Failed to cancel order: " + error.message);
-        fetchOrders(); // Revert the optimistic update by fetching the truth
-        return;
+      if (result.rowCount === 0) {
+        throw new Error("Order not found or update failed");
       }
 
       // E. Success
@@ -126,22 +125,16 @@ const MyOrders = () => {
     }
 
     // Optimistic Update
-    setOrders(prev => prev.map(o => o.id === orderId ? { ...o, status: 'return_requested', return_reason: reason } : o));
+    setOrders(prev => prev.map(o => o.id === orderId ? { ...o, return_status: 'PENDING', return_reason: reason } : o));
 
     try {
-      const { error } = await supabase
-        .from("orders")
-        .update({ 
-          status: "return_requested",
-          return_reason: reason 
-        })
-        .eq("id", orderId);
+      const result = await query(
+        "UPDATE orders SET return_status = 'PENDING', return_reason = $1 WHERE id = $2 RETURNING *",
+        [reason, orderId]
+      );
 
-      if (error) {
-        console.error("RETURN ERROR:", error);
-        toast.error("Failed to request return: " + error.message);
-        fetchOrders(); // Revert
-        return;
+      if (result.rowCount === 0) {
+        throw new Error("Order not found or update failed");
       }
 
       toast.success("Return requested. Support will contact you soon.");
@@ -162,58 +155,25 @@ const MyOrders = () => {
   };
 
   useEffect(() => {
+    if (!userId) return;
+
     // 1. Fetch initial orders
     fetchOrders();
 
-    // 2. Set up the Realtime channel
-    let channel: any;
+    // 2. Poll for updates every 10 seconds since Neon lacks client realtime out-of-the-box
+    const intervalId = setInterval(() => {
+      fetchOrders();
+    }, 10000);
 
-    const setupSubscription = async () => {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session) {
-        console.warn('Realtime: No session found, skipping subscription.');
-        return;
-      }
+    return () => clearInterval(intervalId);
+  }, [userId]);
 
-      console.log('🔌 Connecting to Realtime for user:', session.user.id);
-      
-      channel = supabase
-        .channel('user_orders_channel')
-        .on(
-          'postgres_changes',
-          { 
-            event: 'UPDATE', 
-            schema: 'public', 
-            table: 'orders' 
-          },
-          (payload) => {
-            console.log('🚨 PAYLOAD RECEIVED:', payload);
-            // 3. Update the React state directly when a change is heard
-            setOrders((currentOrders) => 
-              currentOrders.map((order) => 
-                order.id === payload.new.id ? { ...order, status: payload.new.status } : order
-              )
-            );
-          }
-        )
-        .subscribe((status) => {
-          console.log('📡 Realtime Status:', status);
-        });
-    };
-
-    setupSubscription();
-
-    // 4. Cleanup function to prevent memory leaks
-    return () => {
-      if (channel) {
-        console.log('🔌 Disconnecting Realtime');
-        supabase.removeChannel(channel);
-      }
-    };
-  }, []);
-
-  const getStatusNote = (status: string) => {
-    switch (status?.toLowerCase() || "") {
+  const getStatusNote = (order: Order) => {
+    if (order.return_status === 'PENDING') return "Return initiated. Support will contact you.";
+    if (order.return_status === 'ACCEPTED') return "Return Request Accepted.";
+    if (order.return_status === 'REJECTED') return "Return Request Rejected.";
+    
+    switch (order.status?.toLowerCase() || "") {
       case "pending": return "Your order will be processed soon.";
       case "processing": return "Your order is processed and will be shipped sooner.";
       case "shipped": return "To be delivered soon.";
@@ -226,8 +186,12 @@ const MyOrders = () => {
     }
   };
 
-  const getStatusColor = (status: string) => {
-    switch (status?.toLowerCase() || "") {
+  const getStatusColor = (order: Order) => {
+    if (order.return_status === 'PENDING') return "bg-orange-100 text-orange-700 border-orange-200";
+    if (order.return_status === 'ACCEPTED') return "bg-green-100 text-green-700 border-green-200";
+    if (order.return_status === 'REJECTED') return "bg-red-100 text-red-700 border-red-200";
+
+    switch (order.status?.toLowerCase() || "") {
       case "pending": return "bg-orange-100 text-orange-700 border-orange-200";
       case "processing": return "bg-blue-100 text-blue-700 border-blue-200";
       case "shipped": return "bg-purple-100 text-purple-700 border-purple-200";
@@ -240,8 +204,12 @@ const MyOrders = () => {
     }
   };
 
-  const getStatusIcon = (status: string) => {
-    switch (status?.toLowerCase() || "") {
+  const getStatusIcon = (order: Order) => {
+    if (order.return_status === 'PENDING') return <Package className="h-5 w-5 text-amber-500" />;
+    if (order.return_status === 'ACCEPTED') return <CheckCircle2 className="h-5 w-5 text-green-500" />;
+    if (order.return_status === 'REJECTED') return <XCircle className="h-5 w-5 text-red-500" />;
+
+    switch (order.status?.toLowerCase() || "") {
       case "pending": return <Clock className="h-5 w-5 text-orange-500" />;
       case "processing": return <Package className="h-5 w-5 text-blue-500" />;
       case "shipped": return <Truck className="h-5 w-5 text-purple-500" />;
@@ -311,12 +279,15 @@ const MyOrders = () => {
                     </div>
                     <div className="flex flex-col gap-3">
                       <div className="flex items-center gap-2">
-                        {getStatusIcon(order?.status)}
+                        {getStatusIcon(order)}
                         <Badge variant="outline" className={cn(
                           "font-black px-3 py-0.5 rounded-full capitalize text-[10px]",
-                          getStatusColor(order?.status)
+                          getStatusColor(order)
                         )}>
-                          {order.status?.toLowerCase() === "processing" ? "Processed" : 
+                          {order.return_status === "PENDING" ? "Return Requested" : 
+                           order.return_status === "ACCEPTED" ? "Return Accepted" : 
+                           order.return_status === "REJECTED" ? "Return Rejected" : 
+                           order.status?.toLowerCase() === "processing" ? "Processed" : 
                            order.status?.toLowerCase() === "cancelled" ? "Cancelled by customer" : 
                            order.status?.toLowerCase() === "return_requested" ? "Return Requested" : 
                            order.status?.toLowerCase() === "return_approved" ? "Return Approved" : 
@@ -325,7 +296,21 @@ const MyOrders = () => {
                         </Badge>
                       </div>
 
-                      {order.admin_return_note && (order.status?.toLowerCase() === 'return_approved' || order.status?.toLowerCase() === 'return_declined') && (
+                      {order.return_status === 'ACCEPTED' && order.admin_return_message && (
+                        <div className="mt-2 p-3 bg-gray-50 border-l-4 rounded-md text-sm border-green-500">
+                          <p className="font-bold text-brand-black mb-1">Message from Support:</p>
+                          <p className="text-muted-foreground italic leading-snug">{order.admin_return_message}</p>
+                        </div>
+                      )}
+                      
+                      {order.return_status === 'REJECTED' && order.admin_return_message && (
+                        <div className="mt-2 p-3 bg-gray-50 border-l-4 rounded-md text-sm border-red-500">
+                          <p className="font-bold text-brand-black mb-1">Message from Support:</p>
+                          <p className="text-muted-foreground italic leading-snug">{order.admin_return_message}</p>
+                        </div>
+                      )}
+
+                      {!order.return_status && order.admin_return_note && (order.status?.toLowerCase() === 'return_approved' || order.status?.toLowerCase() === 'return_declined') && (
                         <div className={cn(
                           "mt-2 p-3 bg-gray-50 border-l-4 rounded-md text-sm",
                           order.status?.toLowerCase() === 'return_approved' ? "border-green-500" : "border-red-500"
@@ -335,7 +320,7 @@ const MyOrders = () => {
                         </div>
                       )}
                       <h3 className="text-xl font-black text-brand-black leading-tight">
-                        {getStatusNote(order?.status)}
+                        {getStatusNote(order)}
                       </h3>
                     </div>
                   </div>
@@ -351,7 +336,7 @@ const MyOrders = () => {
                         >
                           Cancel Order
                         </Button>
-                      ) : order.status?.toLowerCase() === "delivered" ? (
+                      ) : order.status?.toLowerCase() === "delivered" && order.return_status === "NONE" ? (
                         <Button 
                           variant="outline" 
                           size="sm"
@@ -365,7 +350,7 @@ const MyOrders = () => {
 
                     <div className="text-right">
                       <p className="text-xs uppercase tracking-widest text-muted-foreground font-black mb-1">Total</p>
-                      <p className="text-2xl font-black text-primary">Rs. {(order?.total_price || 0).toFixed(2)}</p>
+                      <p className="text-2xl font-black text-primary">Rs. {Number(order?.total_price || 0).toFixed(2)}</p>
                     </div>
                   </div>
                 </div>
@@ -401,7 +386,7 @@ const MyOrders = () => {
                                 </p>
                                 <span className="text-muted-foreground/30">•</span>
                                 <p className="text-xs font-bold text-primary">
-                                  Rs. {(item.price || 0).toFixed(2)}
+                                  Rs. {Number(item.price || 0).toFixed(2)}
                                 </p>
                               </div>
                               {(order?.status || "").toLowerCase() === "delivered" && item.is_rated !== true && (

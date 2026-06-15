@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { supabase } from "@/utils/supabase/client";
+import { query } from "@/lib/db";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -23,6 +23,7 @@ interface ProductFormProps {
 
 export const ProductForm = ({ initialData, onSuccess }: ProductFormProps) => {
   const [loading, setLoading] = useState(false);
+  const [productId, setProductId] = useState(initialData?.id || "");
   const [name, setName] = useState(initialData?.name || "");
   const [description, setDescription] = useState(initialData?.description || "");
   const [price, setPrice] = useState(initialData?.price.toString() || "");
@@ -95,21 +96,13 @@ export const ProductForm = ({ initialData, onSuccess }: ProductFormProps) => {
   const handleUploads = async (files: File[]) => {
     const urls = [];
     for (const file of files) {
-      const fileExt = file.name.split('.').pop();
-      const fileName = `${crypto.randomUUID()}.${fileExt}`;
-      const filePath = `${fileName}`;
-
-      const { error: uploadError } = await supabase.storage
-        .from('product-images')
-        .upload(filePath, file);
-
-      if (uploadError) throw uploadError;
-
-      const { data: { publicUrl } } = supabase.storage
-        .from('product-images')
-        .getPublicUrl(filePath);
-
-      urls.push(publicUrl);
+      const base64String = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onloadend = () => resolve(reader.result as string);
+        reader.onerror = reject;
+        reader.readAsDataURL(file);
+      });
+      urls.push(base64String);
     }
     return urls;
   };
@@ -154,19 +147,19 @@ export const ProductForm = ({ initialData, onSuccess }: ProductFormProps) => {
       };
 
       if (isEditing) {
-        const { error: updateError } = await supabase
-          .from('products')
-          .update(productData)
-          .eq('id', initialData.id);
-        if (updateError) throw updateError;
+        await query(
+          "UPDATE products SET name = $1, description = $2, price = $3, category = $4, stock = $5, image_urls = $6, image_url = $7, specifications = $8 WHERE id = $9",
+          [productData.name, productData.description, productData.price, productData.category, productData.stock, JSON.stringify(productData.image_urls), productData.image_url, JSON.stringify(productData.specifications), initialData?.id]
+        );
         toast.success("Product updated successfully!");
       } else {
-        const { error: insertError } = await supabase
-          .from('products')
-          .insert([productData]);
-        if (insertError) throw insertError;
+        await query(
+          "INSERT INTO products (id, name, description, price, category, stock, image_urls, image_url, specifications) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+          [productId, productData.name, productData.description, productData.price, productData.category, productData.stock, JSON.stringify(productData.image_urls), productData.image_url, JSON.stringify(productData.specifications)]
+        );
         toast.success("Product added successfully!");
         // Reset form
+        setProductId("");
         setName("");
         setDescription("");
         setPrice("");
@@ -191,6 +184,19 @@ export const ProductForm = ({ initialData, onSuccess }: ProductFormProps) => {
 
   return (
     <form onSubmit={handleSubmit} className="space-y-6">
+      <div className="space-y-2">
+        <Label htmlFor="productId" className="text-brand-black font-bold">Product ID (SKU)</Label>
+        <Input 
+          id="productId" 
+          value={productId} 
+          onChange={(e) => setProductId(e.target.value)} 
+          placeholder="e.g. SKU-12345" 
+          className="border-brand-black/10 focus:border-primary"
+          required 
+          disabled={isEditing}
+        />
+      </div>
+
       <div className="space-y-2">
         <Label htmlFor="name" className="text-brand-black font-bold">Product Name</Label>
         <Input 

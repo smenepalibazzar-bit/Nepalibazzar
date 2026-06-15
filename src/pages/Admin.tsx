@@ -6,7 +6,7 @@ import { ManageBlogs } from "@/components/sastocart/ManageBlogs";
 import { Button } from "@/components/ui/button";
 import { Link } from "react-router-dom";
 import { useEffect, useState } from "react";
-import { supabase } from "@/utils/supabase/client";
+import { query } from "@/lib/db";
 import { cn } from "@/lib/utils";
 import { Package, ShoppingCart, Store, BookOpen } from "lucide-react";
 
@@ -16,55 +16,22 @@ const Admin = () => {
   useEffect(() => {
     // 1. Initial fetch of pending count
     const fetchCount = async () => {
-      const { count, error } = await supabase
-        .from("orders")
-        .select("*", { count: "exact", head: true })
-        .eq("status", "pending");
-      
-      if (!error) setPendingCount(count || 0);
+      try {
+        const result = await query("SELECT COUNT(*) as count FROM orders WHERE status = 'pending'");
+        setPendingCount(parseInt(result.rows[0].count) || 0);
+      } catch (error) {
+        console.error("Error fetching pending order count:", error);
+      }
     };
 
     fetchCount();
 
-    // 2. Realtime listener for changes
-    const channel = supabase
-      .channel("admin_orders_badge")
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "orders" },
-        (payload) => {
-          console.log("Realtime Order Update:", payload);
-          
-          if (payload.eventType === "INSERT") {
-            if (payload.new.status === "pending") {
-              setPendingCount(prev => prev + 1);
-            }
-          } else if (payload.eventType === "UPDATE") {
-            // Note: payload.old may be incomplete depending on table settings
-            // For robustness, we re-fetch if we can't reliably determine the change
-            const newStatus = payload.new.status;
-            const oldStatus = payload.old?.status;
+    // 2. Poll for updates every 10 seconds since Neon lacks client realtime out-of-the-box
+    const intervalId = setInterval(() => {
+      fetchCount();
+    }, 10000);
 
-            if (oldStatus !== undefined) {
-              if (oldStatus !== "pending" && newStatus === "pending") {
-                setPendingCount(prev => prev + 1);
-              } else if (oldStatus === "pending" && newStatus !== "pending") {
-                setPendingCount(prev => Math.max(0, prev - 1));
-              }
-            } else {
-              // Fallback to refetch count
-              fetchCount();
-            }
-          } else if (payload.eventType === "DELETE") {
-            fetchCount();
-          }
-        }
-      )
-      .subscribe();
-
-    return () => {
-      supabase.removeChannel(channel);
-    };
+    return () => clearInterval(intervalId);
   }, []);
 
   return (

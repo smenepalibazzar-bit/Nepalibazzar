@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { supabase } from "@/utils/supabase/client";
+import { query } from "@/lib/db";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import {
@@ -31,6 +31,7 @@ import { format } from "date-fns";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
 
 interface OrderItem {
   id: string;
@@ -56,6 +57,8 @@ interface Order {
   tracking_url?: string;
   return_reason?: string;
   admin_return_note?: string;
+  return_status?: string;
+  admin_return_message?: string;
   order_items: OrderItem[];
 }
 
@@ -65,6 +68,8 @@ export const OrdersTable = () => {
   const [updatingId, setUpdatingId] = useState<string | null>(null);
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
   const [isDetailsOpen, setIsDetailsOpen] = useState(false);
+  const [returnAction, setReturnAction] = useState<'ACCEPTED' | 'REJECTED' | null>(null);
+  const [returnMessage, setReturnMessage] = useState("");
   const [isShippingModalOpen, setIsShippingModalOpen] = useState(false);
   const [shippingData, setShippingData] = useState({
     orderId: "",
@@ -75,22 +80,27 @@ export const OrdersTable = () => {
   const fetchOrders = async () => {
     try {
       setIsLoading(true);
-      const { data, error } = await supabase
-        .from("orders")
-        .select(`
-          *,
-          order_items (
-            *,
-            products (
-              name,
-              image_url
+      const result = await query(`
+        SELECT o.*, 
+        COALESCE(
+          json_agg(
+            json_build_object(
+              'id', oi.id,
+              'product_id', oi.product_id,
+              'quantity', oi.quantity,
+              'price', oi.price,
+              'products', json_build_object('name', p.name, 'image_url', p.image_url)
             )
-          )
-        `)
-        .order("created_at", { ascending: false });
+          ) FILTER (WHERE oi.id IS NOT NULL), '[]'
+        ) as order_items
+        FROM orders o
+        LEFT JOIN order_items oi ON o.id = oi.order_id
+        LEFT JOIN products p ON oi.product_id = p.id
+        GROUP BY o.id
+        ORDER BY o.created_at DESC
+      `);
 
-      if (error) throw error;
-      setOrders(data || []);
+      setOrders(result.rows || []);
     } catch (error) {
       console.error("Error fetching orders:", error);
     } finally {
@@ -116,17 +126,7 @@ export const OrdersTable = () => {
 
       setUpdatingId(orderId);
       
-      const { error } = await supabase
-        .from("orders")
-        .update({ status: newStatus })
-        .eq("id", orderId);
-
-      if (error) {
-        console.error("🚨 Update failed:", error);
-        toast.error(`Failed to update status: ${error.message}`);
-        // Revert UI state if necessary (though in this implementation we only update state on success)
-        return;
-      }
+      await query("UPDATE orders SET status = $1 WHERE id = $2", [newStatus, orderId]);
 
       // Only update local state if the database write was successful
       setOrders((prev) =>
@@ -144,45 +144,31 @@ export const OrdersTable = () => {
     }
   };
 
-  const handleReturnAction = async (orderId: string, actionType: 'approve' | 'decline') => {
-    const adminNote = window.prompt(`Please provide a mandatory reason for ${actionType}ing this return:`);
-    
-    if (adminNote === null) return;
-    if (adminNote.trim() === '') {
-      toast.error("A message is required to process this return.");
+  const handleReturnStatusUpdate = async (orderId: string, status: 'ACCEPTED' | 'REJECTED') => {
+    if (!returnMessage.trim()) {
+      toast.error("Please provide a return message for the customer.");
       return;
-    }
-
-    const newStatus = actionType === 'approve' ? 'return_approved' : 'return_declined';
-
-    // Optimistic Update
-    setOrders(prev => prev.map(o => o.id === orderId ? { ...o, status: newStatus, admin_return_note: adminNote } : o));
-    if (selectedOrder?.id === orderId) {
-      setSelectedOrder(prev => prev ? { ...prev, status: newStatus, admin_return_note: adminNote } : null);
     }
 
     try {
       setUpdatingId(orderId);
-      const { error } = await supabase
-        .from("orders")
-        .update({ 
-          status: newStatus,
-          admin_return_note: adminNote 
-        })
-        .eq("id", orderId);
+      await query(
+        "UPDATE orders SET return_status = $1, admin_return_message = $2 WHERE id = $3",
+        [status, returnMessage.trim(), orderId]
+      );
 
-      if (error) {
-        console.error("RETURN ACTION ERROR:", error);
-        toast.error(`Failed to ${actionType} return: ${error.message}`);
-        fetchOrders(); // Revert
-        return;
+      setOrders(prev => prev.map(o => o.id === orderId ? { ...o, return_status: status, admin_return_message: returnMessage.trim() } : o));
+      if (selectedOrder?.id === orderId) {
+        setSelectedOrder(prev => prev ? { ...prev, return_status: status, admin_return_message: returnMessage.trim() } : null);
       }
 
-      toast.success(`Return ${actionType}d successfully`);
+      toast.success(`Return ${status.toLowerCase()} successfully`);
+      setReturnAction(null);
+      setReturnMessage("");
     } catch (error: any) {
       console.error("RETURN ACTION ERROR:", error);
-      toast.error(`Failed to ${actionType} return: ${error.message}`);
-      fetchOrders(); // Revert
+      toast.error(`Failed to update return status: ${error.message}`);
+      fetchOrders();
     } finally {
       setUpdatingId(null);
     }
@@ -198,16 +184,10 @@ export const OrdersTable = () => {
       setUpdatingId(shippingData.orderId);
       setIsShippingModalOpen(false);
 
-      const { error } = await supabase
-        .from("orders")
-        .update({ 
-          status: "shipped",
-          tracking_id: shippingData.trackingId,
-          tracking_url: shippingData.trackingUrl
-        })
-        .eq("id", shippingData.orderId);
-
-      if (error) throw error;
+      await query(
+        "UPDATE orders SET status = $1, tracking_id = $2, tracking_url = $3 WHERE id = $4",
+        ["shipped", shippingData.trackingId, shippingData.trackingUrl, shippingData.orderId]
+      );
 
       setOrders((prev) =>
         prev.map((o) => (o.id === shippingData.orderId ? { 
@@ -229,8 +209,15 @@ export const OrdersTable = () => {
     }
   };
 
-  const getStatusColor = (status: string) => {
-    switch (status?.toLowerCase()) {
+  const getStatusColor = (order: Order | string) => {
+    if (typeof order !== 'string') {
+      if (order.return_status === 'PENDING') return "bg-orange-100 text-orange-700 border-orange-200";
+      if (order.return_status === 'ACCEPTED') return "bg-green-100 text-green-700 border-green-200";
+      if (order.return_status === 'REJECTED') return "bg-red-100 text-red-700 border-red-200";
+    }
+
+    const statusStr = typeof order === 'string' ? order : order.status;
+    switch (statusStr?.toLowerCase()) {
       case "pending": return "bg-orange-100 text-orange-700 border-orange-200";
       case "processing": return "bg-blue-100 text-blue-700 border-blue-200";
       case "shipped": return "bg-purple-100 text-purple-700 border-purple-200";
@@ -250,19 +237,8 @@ export const OrdersTable = () => {
     try {
       setUpdatingId(orderId);
       
-      const { error: itemsError } = await supabase
-        .from("order_items")
-        .delete()
-        .eq("order_id", orderId);
-
-      if (itemsError) throw itemsError;
-
-      const { error: orderError } = await supabase
-        .from("orders")
-        .delete()
-        .eq("id", orderId);
-
-      if (orderError) throw orderError;
+      await query("DELETE FROM order_items WHERE order_id = $1", [orderId]);
+      await query("DELETE FROM orders WHERE id = $1", [orderId]);
 
       setOrders((prev) => prev.filter((o) => o.id !== orderId));
       
@@ -277,8 +253,15 @@ export const OrdersTable = () => {
     }
   };
 
-  const getStatusIcon = (status: string) => {
-    switch (status?.toLowerCase()) {
+  const getStatusIcon = (order: Order | string) => {
+    if (typeof order !== 'string') {
+      if (order.return_status === 'PENDING') return <Package className="h-3.5 w-3.5" />;
+      if (order.return_status === 'ACCEPTED') return <CheckCircle2 className="h-3.5 w-3.5" />;
+      if (order.return_status === 'REJECTED') return <XCircle className="h-3.5 w-3.5" />;
+    }
+
+    const statusStr = typeof order === 'string' ? order : order.status;
+    switch (statusStr?.toLowerCase()) {
       case "pending": return <Clock className="h-3.5 w-3.5" />;
       case "processing": return <Package className="h-3.5 w-3.5" />;
       case "shipped": return <Truck className="h-3.5 w-3.5" />;
@@ -295,27 +278,21 @@ export const OrdersTable = () => {
     // 1. Initial fetch
     fetchOrders();
 
-    // 2. Realtime listener for all order updates
-    const channel = supabase
-      .channel("admin_orders_sync")
-      .on(
-        "postgres_changes",
-        { event: "UPDATE", schema: "public", table: "orders" },
-        (payload) => {
-          console.log("🚀 Realtime Order Update Received!", payload);
-          fetchOrders(); // Re-fetch the list when any order changes
-        }
-      )
-      .subscribe();
+    // 2. Realtime listener replaced with polling
+    const intervalId = setInterval(() => {
+      fetchOrders();
+    }, 10000);
 
     // 3. Cleanup
     return () => {
-      supabase.removeChannel(channel);
+      clearInterval(intervalId);
     };
   }, []);
 
   const openDetails = (order: Order) => {
     setSelectedOrder(order);
+    setReturnAction(null);
+    setReturnMessage("");
     setIsDetailsOpen(true);
   };
 
@@ -380,7 +357,7 @@ export const OrdersTable = () => {
                   {order.customer_name}
                 </TableCell>
                 <TableCell className="font-black text-primary">
-                  Rs. {order.total_price.toFixed(2)}
+                  Rs. {Number(order.total_price).toFixed(2)}
                 </TableCell>
                 <TableCell>
                   <div className="flex items-center gap-2">
@@ -388,6 +365,18 @@ export const OrdersTable = () => {
                       <div className="flex items-center gap-2 text-xs text-muted-foreground animate-pulse">
                         <Loader2 className="h-3 w-3 animate-spin text-primary" />
                         Saving...
+                      </div>
+                    ) : order.return_status && order.return_status !== 'NONE' ? (
+                      <div className="space-y-1">
+                        <Badge className={cn(
+                          "h-8 text-[10px] font-black uppercase px-3 rounded-lg border-2 flex items-center gap-2",
+                          getStatusColor(order)
+                        )}>
+                          {getStatusIcon(order)}
+                          {order.return_status === 'PENDING' ? 'Return Requested' :
+                           order.return_status === 'ACCEPTED' ? 'Return Accepted' :
+                           'Return Rejected'}
+                        </Badge>
                       </div>
                     ) : (order.status?.toLowerCase() === "cancelled" || order.status?.toLowerCase() === "canceled") ? (
                       <Badge className={cn(
@@ -554,8 +543,8 @@ export const OrdersTable = () => {
                         <p className="text-sm text-muted-foreground">Quantity: {item.quantity}</p>
                       </div>
                       <div className="text-right">
-                        <p className="font-black text-brand-black">Rs. {(item.price * item.quantity).toFixed(2)}</p>
-                        <p className="text-[10px] text-muted-foreground">Rs. {item.price.toFixed(2)} each</p>
+                        <p className="font-black text-brand-black">Rs. {(Number(item.price) * Number(item.quantity)).toFixed(2)}</p>
+                        <p className="text-[10px] text-muted-foreground">Rs. {Number(item.price).toFixed(2)} each</p>
                       </div>
                     </div>
                   ))}
@@ -563,51 +552,101 @@ export const OrdersTable = () => {
               </div>
 
               {/* Return Management Section */}
-              {selectedOrder?.status?.toLowerCase() === 'return_requested' && (
-                <div className="p-6 rounded-2xl bg-orange-50 border-2 border-orange-200 space-y-4">
-                  <div className="flex items-center gap-2 text-orange-800 font-black uppercase tracking-widest text-xs">
-                    <Package className="h-4 w-4" /> Return Management
+              {selectedOrder?.return_status && selectedOrder.return_status !== 'NONE' && (
+                <div className={cn(
+                  "p-6 rounded-2xl border-2 space-y-4",
+                  selectedOrder.return_status === 'PENDING' ? "bg-orange-50 border-orange-200" :
+                  selectedOrder.return_status === 'ACCEPTED' ? "bg-green-50 border-green-200" :
+                  "bg-red-50 border-red-200"
+                )}>
+                  <div className={cn(
+                    "font-black uppercase tracking-widest text-xs flex items-center gap-2",
+                    selectedOrder.return_status === 'PENDING' ? "text-orange-800" :
+                    selectedOrder.return_status === 'ACCEPTED' ? "text-green-800" :
+                    "text-red-800"
+                  )}>
+                    {selectedOrder.return_status === 'PENDING' ? <Package className="h-4 w-4" /> :
+                     selectedOrder.return_status === 'ACCEPTED' ? <CheckCircle2 className="h-4 w-4" /> :
+                     <XCircle className="h-4 w-4" />}
+                    Return {selectedOrder.return_status}
                   </div>
-                  
-                  <div className="bg-white p-4 rounded-xl border border-orange-100 shadow-sm">
+
+                  <div className="bg-white p-4 rounded-xl border shadow-sm">
                     <p className="text-xs text-muted-foreground uppercase font-bold mb-1">Customer's Reason:</p>
                     <p className="text-sm text-brand-black italic">"{selectedOrder.return_reason || "No reason provided."}"</p>
                   </div>
 
-                  <div className="flex gap-3">
-                    <Button 
-                      className="flex-1 bg-green-500 hover:bg-green-600 text-white font-black rounded-xl h-11"
-                      onClick={() => handleReturnAction(selectedOrder.id, 'approve')}
-                      disabled={updatingId === selectedOrder.id}
-                    >
-                      Approve Return
-                    </Button>
-                    <Button 
-                      className="flex-1 bg-red-500 hover:bg-red-600 text-white font-black rounded-xl h-11"
-                      onClick={() => handleReturnAction(selectedOrder.id, 'decline')}
-                      disabled={updatingId === selectedOrder.id}
-                    >
-                      Decline Return
-                    </Button>
-                  </div>
-                </div>
-              )}
+                  {selectedOrder.return_status === 'PENDING' && (
+                    <div className="space-y-4 mt-4">
+                      {returnAction ? (
+                        <div className="space-y-3 animate-in fade-in slide-in-from-top-2">
+                          <Label className={cn("text-sm font-bold", returnAction === 'ACCEPTED' ? "text-green-800" : "text-red-800")}>
+                            {returnAction === 'ACCEPTED' 
+                              ? "Message to Customer (e.g., Return instructions, warehouse address)"
+                              : "Reason for Rejection"} <span className="text-red-500">*</span>
+                          </Label>
+                          <Textarea 
+                            value={returnMessage}
+                            onChange={(e) => setReturnMessage(e.target.value)}
+                            placeholder={returnAction === 'ACCEPTED' 
+                              ? "Please pack the item securely and ship it to..."
+                              : "Please provide a reason for rejecting this return..."}
+                            className={cn(
+                              "min-h-[100px]", 
+                              returnAction === 'ACCEPTED' 
+                                ? "border-green-200 focus-visible:ring-green-500" 
+                                : "border-red-200 focus-visible:ring-red-500"
+                            )}
+                          />
+                          <div className="flex gap-2">
+                            <Button 
+                              variant="outline" 
+                              onClick={() => { setReturnAction(null); setReturnMessage(""); }}
+                              className="flex-1"
+                            >
+                              Cancel
+                            </Button>
+                            <Button 
+                              onClick={() => handleReturnStatusUpdate(selectedOrder.id, returnAction)}
+                              disabled={updatingId === selectedOrder.id || !returnMessage.trim()}
+                              className={cn(
+                                "flex-1 text-white", 
+                                returnAction === 'ACCEPTED' 
+                                  ? "bg-green-600 hover:bg-green-700" 
+                                  : "bg-red-600 hover:bg-red-700"
+                              )}
+                            >
+                              {updatingId === selectedOrder.id ? <Loader2 className="h-4 w-4 animate-spin" /> : returnAction === 'ACCEPTED' ? "Confirm Acceptance" : "Confirm Rejection"}
+                            </Button>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="flex gap-3">
+                          <Button 
+                            className="flex-1 bg-green-500 hover:bg-green-600 text-white font-black rounded-xl h-11"
+                            onClick={() => setReturnAction('ACCEPTED')}
+                            disabled={updatingId === selectedOrder.id}
+                          >
+                            Accept Return
+                          </Button>
+                          <Button 
+                            className="flex-1 bg-red-500 hover:bg-red-600 text-white font-black rounded-xl h-11"
+                            onClick={() => setReturnAction('REJECTED')}
+                            disabled={updatingId === selectedOrder.id}
+                          >
+                            Reject Return
+                          </Button>
+                        </div>
+                      )}
+                    </div>
+                  )}
 
-              {(selectedOrder?.status?.toLowerCase() === 'return_approved' || selectedOrder?.status?.toLowerCase() === 'return_declined') && (
-                <div className={cn(
-                  "p-6 rounded-2xl border-2 space-y-4",
-                  selectedOrder.status?.toLowerCase() === 'return_approved' ? "bg-green-50 border-green-200" : "bg-red-50 border-red-200"
-                )}>
-                   <div className={cn(
-                     "font-black uppercase tracking-widest text-xs flex items-center gap-2",
-                     selectedOrder.status?.toLowerCase() === 'return_approved' ? "text-green-800" : "text-red-800"
-                   )}>
-                     <CheckCircle2 className="h-4 w-4" /> Return {selectedOrder.status?.toLowerCase() === 'return_approved' ? 'Approved' : 'Declined'}
-                   </div>
-                   <div className="bg-white p-4 rounded-xl border shadow-sm">
-                     <p className="text-xs text-muted-foreground uppercase font-bold mb-1">Admin Note:</p>
-                     <p className="text-sm text-brand-black italic">"{selectedOrder.admin_return_note || "No note provided."}"</p>
-                   </div>
+                  {(selectedOrder.return_status === 'ACCEPTED' || selectedOrder.return_status === 'REJECTED') && selectedOrder.admin_return_message && (
+                    <div className="bg-white p-4 rounded-xl border shadow-sm">
+                      <p className="text-xs text-muted-foreground uppercase font-bold mb-1">Admin Message:</p>
+                      <p className="text-sm text-brand-black italic">"{selectedOrder.admin_return_message}"</p>
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -619,7 +658,7 @@ export const OrdersTable = () => {
                 </div>
                 <div className="text-right">
                   <p className="text-xs uppercase tracking-tighter text-gray-400 font-bold">Grand Total</p>
-                  <p className="text-3xl font-black text-white">Rs. {selectedOrder?.total_price.toFixed(2)}</p>
+                  <p className="text-3xl font-black text-white">Rs. {Number(selectedOrder?.total_price || 0).toFixed(2)}</p>
                 </div>
               </div>
             </div>

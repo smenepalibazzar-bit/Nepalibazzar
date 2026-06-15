@@ -3,11 +3,10 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger, SheetFooter
 import { useCart } from "@/hooks/use-cart";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
-import { supabase } from "@/utils/supabase/client";
+import { useUser, useClerk } from "@clerk/clerk-react";
 import { toast } from "sonner";
 import { useState } from "react";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { AuthModal } from "@/components/sastocart/AuthModal";
 import { useSearchParams, useNavigate } from "react-router-dom";
 import { CheckoutModal } from "@/components/sastocart/CheckoutModal";
 
@@ -15,8 +14,9 @@ export const CartSheet = () => {
   const navigate = useNavigate();
   const { items, totalItems, totalPrice, updateQuantity, removeFromCart, clearCart, isCartOpen, setIsCartOpen } = useCart();
   const [isCheckingOut, setIsCheckingOut] = useState(false);
-  const [authModalOpen, setAuthModalOpen] = useState(false);
   const [checkoutModalOpen, setCheckoutModalOpen] = useState(false);
+  const { user } = useUser();
+  const { openSignIn } = useClerk();
   const [searchParams, setSearchParams] = useSearchParams();
 
   const hasOutOfStockItems = items.some(item => item.stock <= 0);
@@ -27,10 +27,9 @@ export const CartSheet = () => {
       return;
     }
     
-    const { data: { session } } = await supabase.auth.getSession();
-    if (!session) {
+    if (!user) {
       setSearchParams({ checkout: "true" });
-      setAuthModalOpen(true);
+      openSignIn();
       return;
     }
 
@@ -98,7 +97,7 @@ export const CartSheet = () => {
                             </div>
                           )}
                         </div>
-                        <p className="text-sm font-bold text-primary">Rs. {(item.price * item.quantity).toFixed(2)}</p>
+                        <p className="text-sm font-bold text-primary">Rs. {(Number(item.price) * Number(item.quantity)).toFixed(2)}</p>
                       </div>
                       <div className="flex items-center justify-between">
                         <div className="flex items-center gap-2 rounded-lg border border-border p-1">
@@ -140,7 +139,7 @@ export const CartSheet = () => {
                 <div className="space-y-1.5">
                   <div className="flex justify-between text-sm">
                     <span className="text-muted-foreground">Subtotal</span>
-                    <span className="font-medium text-brand-black">Rs. {totalPrice.toFixed(2)}</span>
+                    <span className="font-medium text-brand-black">Rs. {Number(totalPrice).toFixed(2)}</span>
                   </div>
                   <div className="flex justify-between text-sm">
                     <span className="text-muted-foreground">Shipping</span>
@@ -149,7 +148,7 @@ export const CartSheet = () => {
                   <Separator className="my-2" />
                   <div className="flex justify-between text-lg font-bold">
                     <span>Total</span>
-                    <span className="text-primary">Rs. {(totalPrice + 150).toFixed(2)}</span>
+                    <span className="text-primary">Rs. {(Number(totalPrice) + 150).toFixed(2)}</span>
                   </div>
                 </div>
                 <Button 
@@ -169,7 +168,6 @@ export const CartSheet = () => {
           </>
         )}
       </SheetContent>
-      <AuthModal open={authModalOpen} onOpenChange={setAuthModalOpen} />
       <CheckoutModal 
         items={items}
         open={checkoutModalOpen}

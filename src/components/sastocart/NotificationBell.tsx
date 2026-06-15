@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Bell } from "lucide-react";
-import { supabase } from "@/utils/supabase/client";
+import { useUser } from "@clerk/clerk-react";
+import { query } from "@/lib/db";
 import { formatDistanceToNow } from "date-fns";
 import {
   Popover,
@@ -24,73 +25,40 @@ export const NotificationBell = () => {
   const [unreadCount, setUnreadCount] = useState(0);
   const navigate = useNavigate();
 
+  const { user } = useUser();
+
   const fetchNotifications = async () => {
-    const { data: { session } } = await supabase.auth.getSession();
-    if (!session) return;
+    if (!user) return;
 
-    const { data, error } = await supabase
-      .from("notifications")
-      .select("*")
-      .eq("user_id", session.user.id)
-      .order("created_at", { ascending: false });
-
-    if (error) {
+    try {
+      const result = await query("SELECT * FROM notifications WHERE user_id = $1 ORDER BY created_at DESC", [user.id]);
+      setNotifications(result.rows || []);
+      setUnreadCount((result.rows || []).filter((n) => !n.is_read).length);
+    } catch (error) {
       console.error("Error fetching notifications:", error);
-      return;
     }
-
-    setNotifications(data || []);
-    setUnreadCount((data || []).filter((n) => !n.is_read).length);
   };
 
   useEffect(() => {
     fetchNotifications();
 
-    const setupSubscription = async () => {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session) return;
+    const intervalId = setInterval(() => {
+      fetchNotifications();
+    }, 10000);
 
-      const channel = supabase
-        .channel(`user_notifications_${session.user.id}`)
-        .on(
-          "postgres_changes",
-          {
-            event: "INSERT",
-            schema: "public",
-            table: "notifications",
-            filter: `user_id=eq.${session.user.id}`,
-          },
-          (payload) => {
-            const newNotif = payload.new as Notification;
-            setNotifications((current) => [newNotif, ...current]);
-            setUnreadCount((count) => count + 1);
-          }
-        )
-        .subscribe();
-
-      return () => {
-        supabase.removeChannel(channel);
-      };
-    };
-
-    const cleanup = setupSubscription();
-    return () => {
-      cleanup.then((unsubscribe) => unsubscribe && unsubscribe());
-    };
-  }, []);
+    return () => clearInterval(intervalId);
+  }, [user]);
 
   const handleNotificationClick = async (notif: Notification) => {
     if (!notif.is_read) {
-      const { error } = await supabase
-        .from("notifications")
-        .update({ is_read: true })
-        .eq("id", notif.id);
-
-      if (!error) {
+      try {
+        await query("UPDATE notifications SET is_read = true WHERE id = $1", [notif.id]);
         setNotifications((current) =>
           current.map((n) => (n.id === notif.id ? { ...n, is_read: true } : n))
         );
         setUnreadCount((count) => Math.max(0, count - 1));
+      } catch (err) {
+        console.error("Failed to mark notification as read", err);
       }
     }
 

@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { supabase } from "@/utils/supabase/client";
+import { query } from "@/lib/db";
 import { Loader2, Calendar, ArrowRight, BookOpen } from "lucide-react";
 import { format } from "date-fns";
 import { Link } from "react-router-dom";
@@ -16,13 +16,8 @@ const Blog = () => {
   const { data: posts = [], isLoading } = useQuery({
     queryKey: ["blogs"],
     queryFn: async () => {
-      const { data, error } = await supabase
-        .from("blogs")
-        .select("*")
-        .order("created_at", { ascending: false });
-      
-      if (error) throw error;
-      return data as BlogPost[];
+      const result = await query("SELECT * FROM blogs ORDER BY created_at DESC");
+      return result.rows as BlogPost[];
     },
   });
 

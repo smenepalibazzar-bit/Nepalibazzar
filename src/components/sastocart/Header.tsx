@@ -1,13 +1,12 @@
 import { useEffect, useState } from "react";
-import { Menu, Search, User as UserIcon, Home, BookOpen, LayoutDashboard } from "lucide-react";
+import { Menu, Search, Home, LayoutDashboard } from "lucide-react";
 import { Input } from "@/components/ui/input";
-import { AuthModal } from "./AuthModal";
 import { CartSheet } from "./CartSheet";
-import { supabase } from "@/utils/supabase/client";
 import { Button } from "@/components/ui/button";
-import { User } from "@supabase/supabase-js";
 import { Link, useNavigate } from "react-router-dom";
 import { NotificationBell } from "./NotificationBell";
+import { toast } from "sonner";
+import { SignInButton, UserButton, useUser } from "@clerk/clerk-react";
 
 interface HeaderProps {
   search?: string;
@@ -16,12 +15,11 @@ interface HeaderProps {
 }
 
 export const Header = ({ search: initialSearch = "", onSearchChange, onMenuClick }: HeaderProps) => {
-  const [authModalOpen, setAuthModalOpen] = useState(false);
-  const [user, setUser] = useState<User | null>(null);
+  const { user, isLoaded } = useUser();
   const [localSearch, setLocalSearch] = useState(initialSearch);
   const navigate = useNavigate();
   const adminEmail = import.meta.env.VITE_ADMIN_EMAIL;
-  const isAdmin = user?.email === adminEmail;
+  const isAdmin = user?.primaryEmailAddress?.emailAddress === adminEmail;
 
   useEffect(() => {
     setLocalSearch(initialSearch);
@@ -35,22 +33,6 @@ export const Header = ({ search: initialSearch = "", onSearchChange, onMenuClick
       navigate('/');
     }
   };
-
-  useEffect(() => {
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      setUser(session?.user ?? null);
-    });
-
-    const {
-      data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, session) => {
-      setUser(session?.user ?? null);
-    });
-
-    return () => {
-      subscription.unsubscribe();
-    };
-  }, []);
 
   const today = new Date().toLocaleDateString(undefined, { 
     weekday: 'long', 
@@ -72,10 +54,10 @@ export const Header = ({ search: initialSearch = "", onSearchChange, onMenuClick
 
       <header className="sticky top-0 z-30 bg-primary shadow-lg">
         <div className="container flex h-16 items-center gap-4">
-          <a href="/" className="shrink-0 text-xl font-black tracking-tight flex items-center">
+          <Link to="/" className="shrink-0 text-xl font-black tracking-tight flex items-center">
             <span className="text-white">Sasto</span>
             <span className="text-black">Cart</span>
-          </a>
+          </Link>
 
           <form 
             onSubmit={handleSearchSubmit}
@@ -124,23 +106,25 @@ export const Header = ({ search: initialSearch = "", onSearchChange, onMenuClick
 
             <CartSheet />
 
-            {user ? (
-              <button
-                onClick={onMenuClick}
-                aria-label="Open menu"
-                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white/20 text-white transition-all duration-200 hover:bg-white/30 shadow-sm"
-              >
-                <UserIcon className="h-5 w-5" />
-              </button>
+            {/* Clerk UI Integration */}
+            {isLoaded && user ? (
+              <UserButton 
+                appearance={{
+                  elements: {
+                    userButtonAvatarBox: "w-10 h-10 shadow-sm border-2 border-white/20",
+                  }
+                }}
+              />
             ) : (
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => setAuthModalOpen(true)}
-                className="hidden rounded-full sm:flex text-white hover:bg-white/10 font-bold"
-              >
-                Login
-              </Button>
+              <SignInButton mode="modal">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="hidden rounded-full sm:flex text-white hover:bg-white/10 font-bold"
+                >
+                  Login
+                </Button>
+              </SignInButton>
             )}
 
             <button
@@ -151,18 +135,21 @@ export const Header = ({ search: initialSearch = "", onSearchChange, onMenuClick
               <Menu className="h-5 w-5" />
             </button>
             
-            {!user && (
-              <button
-                onClick={() => setAuthModalOpen(true)}
-                aria-label="Login"
-                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white/20 text-white transition-all duration-200 hover:bg-white/30 shadow-sm sm:hidden"
-              >
-                <UserIcon className="h-5 w-5" />
-              </button>
+            {!user && isLoaded && (
+              <div className="sm:hidden flex items-center justify-center">
+                <SignInButton mode="modal">
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white/20 text-white transition-all duration-200 hover:bg-white/30 shadow-sm"
+                  >
+                    <UserButton />
+                  </Button>
+                </SignInButton>
+              </div>
             )}
           </div>
         </div>
-        <AuthModal open={authModalOpen} onOpenChange={setAuthModalOpen} />
       </header>
     </div>
   );

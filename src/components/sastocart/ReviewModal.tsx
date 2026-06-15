@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { supabase } from "@/utils/supabase/client";
+import { query } from "@/lib/db";
+import { useUser } from "@clerk/clerk-react";
 import { Button } from "@/components/ui/button";
 import { Star, Loader2 } from "lucide-react";
 import {
@@ -32,6 +33,7 @@ export const ReviewModal = ({
   const [rating, setRating] = useState(5);
   const [comment, setComment] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const { user } = useUser();
 
   const handleSubmit = async () => {
     if (!comment.trim()) {
@@ -41,57 +43,31 @@ export const ReviewModal = ({
 
     try {
       setSubmitting(true);
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session) throw new Error("Not logged in");
+      if (!user) throw new Error("Not logged in");
 
-      const userId = session.user.id;
-      const userName = session.user.user_metadata?.full_name || session.user.email?.split("@")[0] || "Customer";
+      const userId = user.id;
+      const userName = user.fullName || user.primaryEmailAddress?.emailAddress?.split("@")[0] || "Customer";
 
       // 1. Insert Review
-      const { error: reviewError } = await supabase
-        .from("reviews")
-        .insert({
-          product_id: productId,
-          user_id: userId,
-          user_name: userName,
-          rating,
-          comment: comment.trim(),
-        });
-
-      if (reviewError) throw reviewError;
+      await query(
+        "INSERT INTO reviews (product_id, user_id, user_name, rating, comment) VALUES ($1, $2, $3, $4, $5)",
+        [productId, userId, userName, rating, comment.trim()]
+      );
 
       // 2. If coming from an order, update order_item and upsert rewards
       if (orderItemId) {
         // Update order_item
-        const { error: itemError } = await supabase
-          .from("order_items")
-          .update({ is_rated: true })
-          .eq("id", orderItemId);
-        
-        if (itemError) throw itemError;
+        await query("UPDATE order_items SET is_rated = true WHERE id = $1", [orderItemId]);
 
         // Upsert Rewards
-        // Get current points
-        const { data: rewardData, error: fetchRewardError } = await supabase
-          .from("user_rewards")
-          .select("points")
-          .eq("user_id", userId)
-          .maybeSingle();
-        
-        if (fetchRewardError) throw fetchRewardError;
-
-        const currentPoints = rewardData?.points || 0;
+        const rewardResult = await query("SELECT points FROM user_rewards WHERE user_id = $1", [userId]);
+        const currentPoints = rewardResult.rows[0]?.points || 0;
         const newPoints = currentPoints + 5;
 
-        const { error: rewardError } = await supabase
-          .from("user_rewards")
-          .upsert({ 
-            user_id: userId, 
-            points: newPoints,
-            updated_at: new Date().toISOString()
-          });
-        
-        if (rewardError) throw rewardError;
+        await query(
+          "INSERT INTO user_rewards (user_id, points) VALUES ($1, $2) ON CONFLICT (user_id) DO UPDATE SET points = EXCLUDED.points",
+          [userId, newPoints]
+        );
 
         toast.success("Review published! +5 Reward Points added to your wallet.", {
           icon: <div className="h-6 w-6 bg-orange-100 rounded-full flex items-center justify-center text-orange-600 font-bold">⭐</div>

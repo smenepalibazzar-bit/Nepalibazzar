@@ -46,14 +46,14 @@ export const ProductCard = ({ product }: ProductCardProps) => {
           {totalReviews > 0 && (
             <div className="flex items-center gap-1 mt-0.5">
               <span className="text-primary text-[10px]">⭐</span>
-              <span className="text-[10px] font-bold text-foreground">{avgRating.toFixed(1)}</span>
+              <span className="text-[10px] font-bold text-foreground">{Number(avgRating).toFixed(1)}</span>
               <span className="text-[10px] text-muted-foreground">({totalReviews})</span>
             </div>
           )}
           <p className="text-xs text-muted-foreground">{product.category}</p>
         </div>
         <div className="mt-2 flex items-center justify-between">
-          <p className="text-lg font-bold text-primary">Rs. {product.price.toFixed(2)}</p>
+          <p className="text-lg font-bold text-primary">Rs. {Number(product.price).toFixed(2)}</p>
           <Button 
             size="sm" 
             variant="ghost" 

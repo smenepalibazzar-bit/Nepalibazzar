@@ -4,7 +4,7 @@ import { useSearchParams } from "react-router-dom";
 import { FilterChips } from "@/components/sastocart/FilterChips";
 import { ProductCard } from "@/components/sastocart/ProductCard";
 import { EmptyState } from "@/components/sastocart/EmptyState";
-import { supabase } from "@/utils/supabase/client";
+import { query } from "@/lib/db";
 
 export type Product = {
   id: string;
@@ -33,16 +33,17 @@ const Index = () => {
   const { data: products = [], isLoading } = useQuery({
     queryKey: ["products"],
     queryFn: async () => {
-      const { data, error } = await supabase
-        .from("products")
-        .select(`
-          *,
-          reviews (
-            rating
-          )
-        `);
-      if (error) throw error;
-      return data as Product[];
+      const result = await query(`
+        SELECT 
+          p.*, 
+          COALESCE(
+            (SELECT json_agg(json_build_object('rating', r.rating)) 
+             FROM reviews r WHERE r.product_id = p.id),
+            '[]'
+          ) as reviews 
+        FROM products p
+      `);
+      return result.rows as Product[];
     },
   });
 

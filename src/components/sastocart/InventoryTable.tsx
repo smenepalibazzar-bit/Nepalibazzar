@@ -1,5 +1,5 @@
 import { useEffect, useState, useRef } from "react";
-import { supabase } from "@/utils/supabase/client";
+import { query } from "@/lib/db";
 import {
   Table,
   TableBody,
@@ -33,14 +33,79 @@ import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { ProductForm } from "./ProductForm";
 
+const EditStockDialog = ({ 
+  product, 
+  onUpdate, 
+  isUpdating 
+}: { 
+  product: Product; 
+  onUpdate: (id: string, stock: number) => Promise<void>; 
+  isUpdating: boolean; 
+}) => {
+  const [open, setOpen] = useState(false);
+  const [stockInput, setStockInput] = useState(product.stock.toString());
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await onUpdate(product.id, parseInt(stockInput) || 0);
+    setOpen(false);
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={(newOpen) => {
+      setOpen(newOpen);
+      if (newOpen) setStockInput(product.stock.toString());
+    }}>
+      <DialogTrigger asChild>
+        <Button 
+          variant="outline" 
+          size="icon" 
+          className="h-6 w-6 text-muted-foreground hover:text-primary transition-all"
+          title="Edit Stock"
+        >
+          <Edit className="h-3 w-3" />
+        </Button>
+      </DialogTrigger>
+      <DialogContent className="sm:max-w-xs">
+        <DialogHeader>
+          <DialogTitle>Edit Stock</DialogTitle>
+        </DialogHeader>
+        <form onSubmit={handleSubmit} className="space-y-4 pt-2">
+          <div className="space-y-2">
+            <label htmlFor="stock" className="text-sm font-medium">New Total Stock</label>
+            <Input
+              id="stock"
+              type="number"
+              value={stockInput}
+              onChange={(e) => setStockInput(e.target.value)}
+              min="0"
+              required
+              className="text-center text-lg font-bold"
+            />
+          </div>
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="outline" onClick={() => setOpen(false)}>Cancel</Button>
+            <Button type="submit" disabled={isUpdating}>
+              {isUpdating && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+              Save
+            </Button>
+          </div>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+};
+
 interface Product {
   id: string;
   name: string;
+  description: string;
   image_url: string;
   image_urls?: string[];
   category: string;
   price: number;
   stock: number;
+  specifications?: Record<string, string>;
 }
 
 export const InventoryTable = () => {
@@ -51,14 +116,9 @@ export const InventoryTable = () => {
 
   const fetchProducts = async () => {
     try {
-      const { data, error } = await supabase
-        .from("products")
-        .select("*")
-        .order("created_at", { ascending: false });
-
-      if (error) throw error;
-      setProducts(data || []);
-      previousProducts.current = data || [];
+      const result = await query("SELECT * FROM products ORDER BY created_at DESC");
+      setProducts(result.rows || []);
+      previousProducts.current = result.rows || [];
     } catch (error: any) {
       toast.error("Failed to fetch products: " + error.message);
     } finally {
@@ -69,23 +129,13 @@ export const InventoryTable = () => {
   useEffect(() => {
     fetchProducts();
 
-    const channel = supabase
-      .channel("inventory-changes")
-      .on(
-        "postgres_changes",
-        { event: "*", table: "products" },
-        () => {
-          // Only refetch if we are not currently updating an item locally
-          if (updatingIds.size === 0) {
-            fetchProducts();
-          }
-        }
-      )
-      .subscribe();
+    const intervalId = setInterval(() => {
+      if (updatingIds.size === 0) {
+        fetchProducts();
+      }
+    }, 10000);
 
-    return () => {
-      supabase.removeChannel(channel);
-    };
+    return () => clearInterval(intervalId);
   }, [updatingIds.size]);
 
   const handleStockUpdate = async (id: string, newStock: number) => {
@@ -95,19 +145,17 @@ export const InventoryTable = () => {
     setUpdatingIds(prev => new Set(prev).add(id));
     
     try {
-      const { error } = await supabase
-        .from("products")
-        .update({ stock: newStock })
-        .eq("id", id);
-
-      if (error) throw error;
+      await query("UPDATE products SET stock = $1 WHERE id = $2", [newStock, id]);
 
       toast.success("Stock updated", {
         duration: 1500,
         className: "bg-green-50 border-green-200 text-green-800",
       });
       
-      // Update previous products reference
+      // Update local state and previous products reference
+      setProducts(prev => prev.map(p => 
+        p.id === id ? { ...p, stock: newStock } : p
+      ));
       previousProducts.current = products.map(p => 
         p.id === id ? { ...p, stock: newStock } : p
       );
@@ -126,59 +174,36 @@ export const InventoryTable = () => {
     }
   };
 
-  const handleLocalStockChange = (id: string, value: string) => {
-    const newStock = parseInt(value) || 0;
-    setProducts(prev => prev.map(p => 
-      p.id === id ? { ...p, stock: newStock } : p
-    ));
-  };
-
   const handleDelete = async (id: string, force = false) => {
     try {
       setUpdatingIds(prev => new Set(prev).add(id));
       
-      const { error } = await supabase
-        .from("products")
-        .delete()
-        .eq("id", id);
-
-      if (error) {
-        // Foreign key constraint error code (23503)
-        if (error.code === "23503") {
-          const proceed = window.confirm(
-            "This product is linked to existing order records. Deleting it will also remove it from those order histories. Proceed with Force Delete?"
-          );
-          
-          if (proceed) {
-            // 1. Delete from order_items first
-            const { error: itemsError } = await supabase
-              .from("order_items")
-              .delete()
-              .eq("product_id", id);
-            
-            if (itemsError) throw itemsError;
-
-            // 2. Retry product deletion
-            const { error: retryError } = await supabase
-              .from("products")
-              .delete()
-              .eq("id", id);
-            
-            if (retryError) throw retryError;
-
-            toast.success("Product and related order links removed");
-            setProducts(prev => prev.filter((p) => p.id !== id));
-            return;
-          } else {
-            return; // User cancelled
-          }
-        }
-        throw error;
-      }
+      await query("DELETE FROM products WHERE id = $1", [id]);
 
       toast.success("Product deleted successfully");
       setProducts(prev => prev.filter((p) => p.id !== id));
     } catch (error: any) {
+      if (error.message?.toLowerCase().includes("foreign key") || error.message?.toLowerCase().includes("violates")) {
+        const proceed = window.confirm(
+          "This product is linked to existing order records. Deleting it will also remove it from those order histories. Proceed with Force Delete?"
+        );
+        
+        if (proceed) {
+          try {
+            await query("DELETE FROM order_items WHERE product_id = $1", [id]);
+            await query("DELETE FROM products WHERE id = $1", [id]);
+            toast.success("Product and related order links removed");
+            setProducts(prev => prev.filter((p) => p.id !== id));
+          } catch (retryError: any) {
+            console.error("Force deletion error:", retryError);
+            toast.error(retryError.message);
+          }
+          return;
+        } else {
+          return; // User cancelled
+        }
+      }
+      
       console.error("Deletion error:", error);
       toast.error(error.message);
     } finally {
@@ -253,24 +278,21 @@ export const InventoryTable = () => {
                     </span>
                   </TableCell>
                   <TableCell className="text-right font-bold text-brand-black">
-                    Rs. {product.price.toFixed(2)}
+                    Rs. {Number(product.price).toFixed(2)}
                   </TableCell>
                   <TableCell className="text-center">
-                    <div className="relative flex items-center justify-center">
-                      <Input
-                        type="number"
-                        value={product.stock}
-                        onChange={(e) => handleLocalStockChange(product.id, e.target.value)}
-                        onBlur={(e) => handleStockUpdate(product.id, parseInt(e.target.value) || 0)}
-                        className={cn(
-                          "w-20 text-center font-bold border-transparent bg-transparent hover:border-border focus:border-primary focus:ring-1 focus:ring-primary h-8 transition-all",
-                          isOutOfStock ? "text-red-600" : isLowStock ? "text-orange-500" : "text-brand-black"
-                        )}
-                        disabled={isUpdating}
+                    <div className="flex items-center justify-center gap-2">
+                      <span className={cn(
+                        "font-bold text-lg",
+                        isOutOfStock ? "text-red-600" : isLowStock ? "text-orange-500" : "text-brand-black"
+                      )}>
+                        {product.stock}
+                      </span>
+                      <EditStockDialog 
+                        product={product} 
+                        onUpdate={handleStockUpdate} 
+                        isUpdating={isUpdating} 
                       />
-                      {isUpdating && (
-                        <Loader2 className="h-3 w-3 animate-spin absolute right-0 text-primary" />
-                      )}
                     </div>
                   </TableCell>
                   <TableCell className="text-center">

@@ -63,7 +63,7 @@ const TermsOfService = () => {
             <section>
               <h2 className="text-xl font-black text-brand-black mb-4">7. Governing Law</h2>
               <p className="text-gray-700 leading-relaxed">
-                These terms and conditions are governed by and construed in accordance with the laws of **Nepal**, and you irrevocably submit to the exclusive jurisdiction of the courts in that location.
+                These terms and conditions are governed by and construed in accordance with the laws of Nepal, and you irrevocably submit to the exclusive jurisdiction of the courts in that location.
               </p>
             </section>
 

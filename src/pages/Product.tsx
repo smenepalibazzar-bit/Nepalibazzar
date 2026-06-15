@@ -1,12 +1,12 @@
 import { useParams, useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { supabase } from "@/utils/supabase/client";
+import { query } from "@/lib/db";
 import { Button } from "@/components/ui/button";
 import { useCart } from "@/hooks/use-cart";
 import { ChevronLeft, ShoppingCart, Loader2, Image as ImageIcon, Info, Star, MessageSquare, Plus } from "lucide-react";
 import { useState, useEffect, useRef } from "react";
 import { Badge } from "@/components/ui/badge";
-import { AuthModal } from "@/components/sastocart/AuthModal";
+import { useAuth, useClerk } from "@clerk/clerk-react";
 import { CheckoutModal } from "@/components/sastocart/CheckoutModal";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
@@ -47,41 +47,35 @@ const ProductPage = () => {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const [checkoutOpen, setCheckoutOpen] = useState(false);
-  const [authModalOpen, setAuthModalOpen] = useState(false);
   const [selectedImage, setSelectedImage] = useState<string | null>(null);
   const [reviewModalOpen, setReviewModalOpen] = useState(false);
   const specsRef = useRef<HTMLDivElement>(null);
   const { addToCart } = useCart();
+  const { userId, isLoaded } = useAuth();
+  const clerk = useClerk();
 
   useEffect(() => {
-    const checkCheckoutState = async () => {
+    if (isLoaded) {
       const isCheckout = searchParams.get("checkout") === "true";
       if (isCheckout) {
-        const { data: { session } } = await supabase.auth.getSession();
-        if (session) {
+        if (userId) {
           setCheckoutOpen(true);
           // Clean up URL
           searchParams.delete("checkout");
           setSearchParams(searchParams);
         } else {
-          setAuthModalOpen(true);
+          clerk.openSignIn();
         }
       }
-    };
-    checkCheckoutState();
-  }, [searchParams, setSearchParams]);
+    }
+  }, [searchParams, setSearchParams, isLoaded, userId, clerk]);
 
   const { data: product, isLoading, error } = useQuery({
     queryKey: ["product", id],
     queryFn: async () => {
-      const { data, error } = await supabase
-        .from("products")
-        .select("*")
-        .eq("id", id)
-        .single();
-      
-      if (error) throw error;
-      return data as Product;
+      const result = await query("SELECT * FROM products WHERE id = $1", [id]);
+      if (result.rows.length === 0) throw new Error("Product not found");
+      return result.rows[0] as Product;
     },
     enabled: !!id,
   });
@@ -89,13 +83,8 @@ const ProductPage = () => {
   const { data: reviews = [], refetch: refetchReviews } = useQuery({
     queryKey: ["reviews", id],
     queryFn: async () => {
-      const { data, error } = await supabase
-        .from("reviews")
-        .select("*")
-        .eq("product_id", id)
-        .order("created_at", { ascending: false });
-      if (error) throw error;
-      return data as Review[];
+      const result = await query("SELECT * FROM reviews WHERE product_id = $1 ORDER BY created_at DESC", [id]);
+      return result.rows as Review[];
     },
     enabled: !!id,
   });
@@ -119,14 +108,12 @@ const ProductPage = () => {
     }
   }, [allImages, selectedImage]);
 
-  const handleBuyNow = async () => {
+  const handleBuyNow = () => {
     if (!product) return;
 
-    const { data: { session } } = await supabase.auth.getSession();
-    
-    if (!session) {
+    if (!userId) {
       setSearchParams({ checkout: "true" });
-      setAuthModalOpen(true);
+      clerk.openSignIn();
     } else {
       setCheckoutOpen(true);
     }
@@ -206,7 +193,7 @@ const ProductPage = () => {
                 {product.name}
               </h1>
               <p className="text-3xl font-bold text-primary md:text-4xl">
-                Rs. {product.price.toFixed(2)}
+                Rs. {Number(product.price).toFixed(2)}
               </p>
               
               <div className="flex flex-wrap gap-2 pt-2">
@@ -323,10 +310,9 @@ const ProductPage = () => {
               <p className="text-muted-foreground">See what our customers have to say about this product.</p>
             </div>
             <Button
-              onClick={async () => {
-                const { data: { session } } = await supabase.auth.getSession();
-                if (!session) {
-                  setAuthModalOpen(true);
+              onClick={() => {
+                if (!userId) {
+                  clerk.openSignIn();
                 } else {
                   setReviewModalOpen(true);
                 }
@@ -342,7 +328,7 @@ const ProductPage = () => {
             {/* Review Summary */}
             <div className="space-y-6">
               <div className="p-8 rounded-3xl bg-orange-50/50 border border-primary/10 text-center">
-                <p className="text-6xl font-black text-brand-black mb-2">{avgRating.toFixed(1)}</p>
+                <p className="text-6xl font-black text-brand-black mb-2">{Number(avgRating).toFixed(1)}</p>
                 <div className="flex justify-center gap-1 mb-2">
                   {[...Array(5)].map((_, i) => (
                     <Star 
@@ -366,10 +352,8 @@ const ProductPage = () => {
                       <span className="w-3 font-bold">{star}</span>
                       <Star className="h-3 w-3 fill-primary text-primary" />
                       <div className="flex-1 h-2 bg-muted rounded-full overflow-hidden">
-                        <div 
-                          className="h-full bg-primary transition-all duration-1000" 
-                          style={{ width: `${percentage}%` }}
-                        />
+                        <style>{`.progress-bar-${star} { width: ${percentage}%; }`}</style>
+                        <div className={`h-full bg-primary transition-all duration-1000 progress-bar-${star}`} />
                       </div>
                       <span className="w-8 text-right text-muted-foreground">{count}</span>
                     </div>
@@ -420,8 +404,6 @@ const ProductPage = () => {
           </div>
         </div>
       </main>
-
-      <AuthModal open={authModalOpen} onOpenChange={setAuthModalOpen} />
 
       <ReviewModal 
         open={reviewModalOpen} 

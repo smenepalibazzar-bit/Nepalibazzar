@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { supabase } from "@/utils/supabase/client";
+import { query } from "@/lib/db";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -29,13 +29,8 @@ export const ManageBlogs = () => {
   const fetchBlogs = async () => {
     setLoadingBlogs(true);
     try {
-      const { data, error } = await supabase
-        .from("blogs")
-        .select("*")
-        .order("created_at", { ascending: false });
-      
-      if (error) throw error;
-      setBlogs(data || []);
+      const result = await query("SELECT * FROM blogs ORDER BY created_at DESC");
+      setBlogs(result.rows || []);
     } catch (error) {
       console.error("Error fetching blogs:", error);
       toast.error("Failed to fetch blogs");
@@ -53,29 +48,7 @@ export const ManageBlogs = () => {
 
     setDeletingId(blog.id);
     try {
-      // 1. Delete images from storage
-      if (blog.image_urls && blog.image_urls.length > 0) {
-        const paths = blog.image_urls.map((url: string) => {
-          const parts = url.split("blog_images/");
-          return parts.length > 1 ? parts[1] : null;
-        }).filter((path): path is string => path !== null);
-
-        if (paths.length > 0) {
-          const { error: storageError } = await supabase.storage
-            .from("blog_images")
-            .remove(paths);
-          
-          if (storageError) console.warn("Storage cleanup warning:", storageError);
-        }
-      }
-
-      // 2. Delete from database
-      const { error: dbError } = await supabase
-        .from("blogs")
-        .delete()
-        .eq("id", blog.id);
-
-      if (dbError) throw dbError;
+      await query("DELETE FROM blogs WHERE id = $1", [blog.id]);
 
       toast.success("Blog deleted successfully");
       setBlogs(prev => prev.filter(b => b.id !== blog.id));
@@ -135,35 +108,22 @@ export const ManageBlogs = () => {
       toast.loading("Uploading images...", { id: "blog-upload" });
       
       for (const file of files) {
-        const fileExt = file.name.split('.').pop();
-        const fileName = `${Math.random()}.${fileExt}`;
-        const filePath = `${Date.now()}-${fileName}`;
-
-        const { error: uploadError } = await supabase.storage
-          .from("blog_images")
-          .upload(filePath, file);
-
-        if (uploadError) throw uploadError;
-
-        const { data: { publicUrl } } = supabase.storage
-          .from("blog_images")
-          .getPublicUrl(filePath);
-        
-        uploadedUrls.push(publicUrl);
+        const base64String = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onloadend = () => resolve(reader.result as string);
+          reader.onerror = reject;
+          reader.readAsDataURL(file);
+        });
+        uploadedUrls.push(base64String);
       }
 
       // 2. Insert Blog Post
       toast.loading("Creating blog post...", { id: "blog-upload" });
       
-      const { error: insertError } = await supabase
-        .from("blogs")
-        .insert({
-          title,
-          description,
-          image_urls: uploadedUrls
-        });
-
-      if (insertError) throw insertError;
+      await query(
+        "INSERT INTO blogs (title, description, image_urls) VALUES ($1, $2, $3)",
+        [title, description, JSON.stringify(uploadedUrls)]
+      );
 
       toast.success("Blog post published successfully!", { id: "blog-upload" });
       fetchBlogs(); // Refresh the list

@@ -13,6 +13,8 @@ import Blog from "./pages/Blog.tsx";
 import BlogPost from "./pages/BlogPost.tsx";
 import PrivacyPolicy from "./pages/PrivacyPolicy.tsx";
 import TermsOfService from "./pages/TermsOfService.tsx";
+
+import ClerkTest from "./pages/ClerkTest.tsx";
 import { AdminGuard } from "./components/sastocart/AdminGuard.tsx";
 import { UserGuard } from "./components/sastocart/UserGuard.tsx";
 import { CartProvider } from "./hooks/use-cart.tsx";
@@ -70,6 +72,8 @@ const App = () => {
                       </AdminGuard>
                     } 
                   />
+
+                  <Route path="/clerk-test" element={<ClerkTest />} />
                   {/* ADD ALL CUSTOM ROUTES ABOVE THE CATCH-ALL "*" ROUTE */}
                   <Route path="*" element={<NotFound />} />
                 </Routes>

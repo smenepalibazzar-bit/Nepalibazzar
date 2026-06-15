@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useParams, Link } from "react-router-dom";
-import { supabase } from "@/utils/supabase/client";
+import { query } from "@/lib/db";
 import { Loader2, Calendar, ArrowLeft, BookOpen } from "lucide-react";
 import { format } from "date-fns";
 
@@ -18,14 +18,9 @@ const BlogPost = () => {
   const { data: post, isLoading, error } = useQuery({
     queryKey: ["blog", id],
     queryFn: async () => {
-      const { data, error } = await supabase
-        .from("blogs")
-        .select("*")
-        .eq("id", id)
-        .single();
-      
-      if (error) throw error;
-      return data as BlogPost;
+      const result = await query("SELECT * FROM blogs WHERE id = $1", [id]);
+      if (result.rows.length === 0) throw new Error("Post not found");
+      return result.rows[0] as BlogPost;
     },
     enabled: !!id,
   });
