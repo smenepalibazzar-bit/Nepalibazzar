@@ -23,6 +23,7 @@ interface ProductFormProps {
 
 export const ProductForm = ({ initialData, onSuccess }: ProductFormProps) => {
   const [loading, setLoading] = useState(false);
+  const [loadingText, setLoadingText] = useState("");
   const [productId, setProductId] = useState(initialData?.id || "");
   const [name, setName] = useState(initialData?.name || "");
   const [description, setDescription] = useState(initialData?.description || "");
@@ -96,13 +97,21 @@ export const ProductForm = ({ initialData, onSuccess }: ProductFormProps) => {
   const handleUploads = async (files: File[]) => {
     const urls = [];
     for (const file of files) {
-      const base64String = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onloadend = () => resolve(reader.result as string);
-        reader.onerror = reject;
-        reader.readAsDataURL(file);
+      const formData = new FormData();
+      formData.append("file", file);
+      formData.append("upload_preset", "sastocart_products");
+
+      const response = await fetch("https://api.cloudinary.com/v1_1/dlt7ifmcg/image/upload", {
+        method: "POST",
+        body: formData,
       });
-      urls.push(base64String);
+
+      if (!response.ok) {
+        throw new Error("Failed to upload image");
+      }
+
+      const data = await response.json();
+      urls.push(data.secure_url);
     }
     return urls;
   };
@@ -116,6 +125,8 @@ export const ProductForm = ({ initialData, onSuccess }: ProductFormProps) => {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     
+    console.log('Submitting payload:', { productId, name, description, price, category, stock, specs });
+
     if (totalImages < 3) {
       toast.error("A minimum of 3 images is required.");
       return;
@@ -124,8 +135,14 @@ export const ProductForm = ({ initialData, onSuccess }: ProductFormProps) => {
     setLoading(true);
     try {
       // 1. Upload new images
+      setLoadingText("Uploading images...");
       const newImageUrls = await handleUploads(imageFiles);
+      setLoadingText(isEditing ? "Updating Product..." : "Adding Product...");
+      
       const finalImageUrls = [...existingImages, ...newImageUrls];
+      
+      // Convert to Postgres array literal string format
+      const pgArrayLiteral = `{${finalImageUrls.map(url => `"${url}"`).join(",")}}`;
 
       // 2. Convert specs array to object
       const specsObject = specs.reduce((acc, curr) => {
@@ -142,20 +159,22 @@ export const ProductForm = ({ initialData, onSuccess }: ProductFormProps) => {
         category,
         stock: parseInt(stock),
         image_urls: finalImageUrls,
-        image_url: finalImageUrls[0],
+        image_url: finalImageUrls[0] || "",
         specifications: specsObject,
       };
+
+      console.log("Sanitized payload for DB:", productData);
 
       if (isEditing) {
         await query(
           "UPDATE products SET name = $1, description = $2, price = $3, category = $4, stock = $5, image_urls = $6, image_url = $7, specifications = $8 WHERE id = $9",
-          [productData.name, productData.description, productData.price, productData.category, productData.stock, JSON.stringify(productData.image_urls), productData.image_url, JSON.stringify(productData.specifications), initialData?.id]
+          [productData.name, productData.description, productData.price, productData.category, productData.stock, pgArrayLiteral, productData.image_url, JSON.stringify(productData.specifications), initialData?.id]
         );
         toast.success("Product updated successfully!");
       } else {
         await query(
           "INSERT INTO products (id, name, description, price, category, stock, image_urls, image_url, specifications) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
-          [productId, productData.name, productData.description, productData.price, productData.category, productData.stock, JSON.stringify(productData.image_urls), productData.image_url, JSON.stringify(productData.specifications)]
+          [productId, productData.name, productData.description, productData.price, productData.category, productData.stock, pgArrayLiteral, productData.image_url, JSON.stringify(productData.specifications)]
         );
         toast.success("Product added successfully!");
         // Reset form
@@ -176,18 +195,29 @@ export const ProductForm = ({ initialData, onSuccess }: ProductFormProps) => {
 
       if (onSuccess) onSuccess();
     } catch (error: any) {
-      toast.error(error.message);
+      console.error("Submission error:", error);
+      toast.error(`Submission failed: ${error.message || error}`);
     } finally {
       setLoading(false);
+      setLoadingText("");
     }
   };
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-6">
+    <form 
+      onSubmit={handleSubmit} 
+      onInvalid={(e) => {
+        const target = e.target as HTMLInputElement;
+        console.error("Form validation failed for:", target.name || target.id);
+        toast.error(`Please fill out the required field: ${target.name || target.id}`);
+      }}
+      className="space-y-6"
+    >
       <div className="space-y-2">
         <Label htmlFor="productId" className="text-brand-black font-bold">Product ID (SKU)</Label>
         <Input 
           id="productId" 
+          name="Product ID"
           value={productId} 
           onChange={(e) => setProductId(e.target.value)} 
           placeholder="e.g. SKU-12345" 
@@ -201,6 +231,7 @@ export const ProductForm = ({ initialData, onSuccess }: ProductFormProps) => {
         <Label htmlFor="name" className="text-brand-black font-bold">Product Name</Label>
         <Input 
           id="name" 
+          name="Product Name"
           value={name} 
           onChange={(e) => setName(e.target.value)} 
           placeholder="e.g. Wireless Headphones" 
@@ -213,6 +244,7 @@ export const ProductForm = ({ initialData, onSuccess }: ProductFormProps) => {
         <Label htmlFor="description" className="text-brand-black font-bold">Description</Label>
         <Textarea 
           id="description" 
+          name="Description"
           value={description} 
           onChange={(e) => setDescription(e.target.value)} 
           placeholder="Detailed product description..." 
@@ -226,6 +258,7 @@ export const ProductForm = ({ initialData, onSuccess }: ProductFormProps) => {
           <Label htmlFor="price" className="text-brand-black font-bold">Price (Rs.)</Label>
           <Input 
             id="price" 
+            name="Price"
             type="number" 
             step="0.01"
             value={price} 
@@ -239,6 +272,7 @@ export const ProductForm = ({ initialData, onSuccess }: ProductFormProps) => {
           <Label htmlFor="category" className="text-brand-black font-bold">Category</Label>
           <Input 
             id="category" 
+            name="Category"
             value={category} 
             onChange={(e) => setCategory(e.target.value)} 
             placeholder="e.g. Electronics" 
@@ -250,6 +284,7 @@ export const ProductForm = ({ initialData, onSuccess }: ProductFormProps) => {
           <Label htmlFor="stock" className="text-brand-black font-bold">Stock (Pieces)</Label>
           <Input 
             id="stock" 
+            name="Stock"
             type="number" 
             value={stock} 
             onChange={(e) => setStock(e.target.value)} 
@@ -307,11 +342,13 @@ export const ProductForm = ({ initialData, onSuccess }: ProductFormProps) => {
           <div className="grid grid-cols-3 sm:grid-cols-6 gap-2 mt-4">
             {previews.map((preview, index) => (
               <div key={preview} className="relative group aspect-square rounded-md overflow-hidden border border-brand-black/10 bg-white shadow-sm">
-                <img 
-                  src={preview} 
-                  alt={`Preview ${index + 1}`} 
-                  className="h-full w-full object-cover"
-                />
+                {preview ? (
+                  <img 
+                    src={preview} 
+                    alt={`Preview ${index + 1}`} 
+                    className="h-full w-full object-cover"
+                  />
+                ) : null}
                 <button
                   type="button"
                   onClick={(e) => {
@@ -389,7 +426,7 @@ export const ProductForm = ({ initialData, onSuccess }: ProductFormProps) => {
         {loading ? (
           <div className="flex items-center gap-2">
             <div className="h-4 w-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-            {isEditing ? "Updating Product..." : "Adding Product..."}
+            {loadingText || (isEditing ? "Updating Product..." : "Adding Product...")}
           </div>
         ) : (
           <div className="flex items-center gap-2">

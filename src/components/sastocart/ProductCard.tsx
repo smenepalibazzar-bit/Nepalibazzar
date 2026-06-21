@@ -23,7 +23,7 @@ export const ProductCard = ({ product }: ProductCardProps) => {
     >
       <div className="relative aspect-square overflow-hidden bg-muted">
         <img
-          src={product.image_urls?.[0] || product.image_url}
+          src={product.image_urls?.[0] || product.image_url || "https://placehold.co/400x400/png?text=No+Image"}
           alt={product.name}
           loading="lazy"
           width={512}

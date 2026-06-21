@@ -371,7 +371,7 @@ const MyOrders = () => {
                           <div className="flex items-center gap-4">
                             <div className="h-14 w-14 rounded-xl overflow-hidden border bg-white shadow-sm flex-shrink-0 group-hover/item:shadow-md transition-all">
                               <img 
-                                src={item.products?.image_url || ""} 
+                                src={item.products?.image_url || "https://placehold.co/400x400/png?text=No+Image"} 
                                 alt={item.products?.name || "Product"} 
                                 className="h-full w-full object-cover transition-transform group-hover/item:scale-110"
                               />

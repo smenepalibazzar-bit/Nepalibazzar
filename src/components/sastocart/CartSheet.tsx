@@ -80,7 +80,7 @@ export const CartSheet = () => {
                   <div key={item.id} className="flex gap-4">
                     <div className="h-20 w-20 shrink-0 overflow-hidden rounded-lg border border-border bg-muted">
                       <img
-                        src={item.image_url}
+                        src={item.image_url || "https://placehold.co/400x400/png?text=No+Image"}
                         alt={item.name}
                         className="h-full w-full object-cover"
                       />

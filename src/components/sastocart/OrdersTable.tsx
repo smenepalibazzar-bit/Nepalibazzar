@@ -533,7 +533,7 @@ export const OrdersTable = () => {
                     >
                       <div className="h-16 w-16 shrink-0 rounded-lg border overflow-hidden bg-muted">
                         <img 
-                          src={item.products.image_url} 
+                          src={item.products.image_url || "https://placehold.co/400x400/png?text=No+Image"} 
                           alt={item.products.name} 
                           className="h-full w-full object-cover"
                         />

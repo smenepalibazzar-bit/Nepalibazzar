@@ -265,7 +265,7 @@ export const InventoryTable = () => {
                   <TableCell>
                     <div className="h-10 w-10 rounded-md border border-border overflow-hidden bg-muted shadow-sm">
                       <img
-                        src={product.image_urls?.[0] || product.image_url}
+                        src={product.image_urls?.[0] || product.image_url || "https://placehold.co/400x400/png?text=No+Image"}
                         alt={product.name}
                         className="h-full w-full object-cover"
                       />

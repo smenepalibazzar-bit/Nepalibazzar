@@ -191,7 +191,7 @@ export const CheckoutModal = ({
                   <div key={item.id} className="flex items-center gap-4 p-3 rounded-xl border border-brand-black/5 bg-white shadow-sm">
                     <div className="h-16 w-16 shrink-0 overflow-hidden rounded-lg border border-border">
                       <img
-                        src={item.image_url}
+                        src={item.image_url || "https://placehold.co/400x400/png?text=No+Image"}
                         alt={item.name}
                         className="h-full w-full object-cover"
                       />

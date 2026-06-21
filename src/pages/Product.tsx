@@ -157,7 +157,7 @@ const ProductPage = () => {
           <div className="flex flex-col gap-4 w-full max-w-md mx-auto lg:mx-0">
             <div className="overflow-hidden rounded-2xl border-2 border-brand-black bg-white shadow-xl aspect-square relative group max-h-[450px]">
               <img
-                src={selectedImage || product.image_url}
+                src={selectedImage || product.image_url || "https://placehold.co/400x400/png?text=No+Image"}
                 alt={product.name}
                 className="h-full w-full object-contain p-4 transition-transform duration-500 group-hover:scale-105"
               />
@@ -176,7 +176,7 @@ const ProductPage = () => {
                         : "border-transparent hover:border-primary/20 grayscale hover:grayscale-0"
                     )}
                   >
-                    <img src={url} alt={`Gallery image ${idx + 1}`} className="h-full w-full object-cover" />
+                    <img src={url || "https://placehold.co/400x400/png?text=No+Image"} alt={`Gallery image ${idx + 1}`} className="h-full w-full object-cover" />
                   </button>
                 ))}
               </div>
