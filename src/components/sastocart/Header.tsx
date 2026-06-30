@@ -54,7 +54,7 @@ export const Header = ({ search: initialSearch = "", onSearchChange, onMenuClick
 
       <header className="sticky top-0 z-30 bg-primary shadow-lg">
         <div className="container flex h-16 items-center gap-4">
-          <Link to="/" className="shrink-0 text-xl font-black tracking-tight flex items-center">
+          <Link to={isAdmin ? "/admin" : "/"} className="shrink-0 text-xl font-black tracking-tight flex items-center">
             <span className="text-white">Sasto</span>
             <span className="text-black">Cart</span>
           </Link>
@@ -84,13 +84,15 @@ export const Header = ({ search: initialSearch = "", onSearchChange, onMenuClick
           </form>
 
           <div className="flex items-center gap-2 md:gap-4">
-            <Link 
-              to="/" 
-              className="flex h-10 w-10 items-center justify-center rounded-full bg-white/20 text-white transition-all duration-200 hover:bg-white/30 group shadow-sm"
-              title="Home"
-            >
-              <Home className="h-5 w-5 transition-transform group-hover:scale-110" />
-            </Link>
+            {!isAdmin && (
+              <Link 
+                to="/" 
+                className="flex h-10 w-10 items-center justify-center rounded-full bg-white/20 text-white transition-all duration-200 hover:bg-white/30 group shadow-sm"
+                title="Home"
+              >
+                <Home className="h-5 w-5 transition-transform group-hover:scale-110" />
+              </Link>
+            )}
 
             {isAdmin && (
               <Link 
