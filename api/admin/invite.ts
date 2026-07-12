@@ -37,7 +37,7 @@ export default async function handler(req: any, res: any) {
       ON CONFLICT (email) 
       DO UPDATE SET role = EXCLUDED.role, permissions = EXCLUDED.permissions
     `, [
-      \`pending_\${Date.now()}\`, // Dummy ID for now
+      `pending_${Date.now()}`, // Dummy ID for now
       email,
       'Sub Admin',
       'subadmin',
