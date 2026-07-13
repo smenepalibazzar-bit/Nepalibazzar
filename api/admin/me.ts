@@ -1,5 +1,5 @@
 import { query } from "../../src/lib/db";
-import { getAuth } from "@clerk/clerk-sdk-node";
+import { clerkClient } from "@clerk/clerk-sdk-node";
 
 export default async function handler(req: any, res: any) {
   if (req.method !== "GET") {
@@ -7,11 +7,18 @@ export default async function handler(req: any, res: any) {
   }
 
   try {
-    // Ideally we verify auth here. In Vercel + Clerk we could use getAuth(req)
-    // For simplicity if getAuth fails or isn't set up right, we might need a fallback.
-    // The prompt says "fetches the logged-in user's role and permissions from our database upon login"
-    // We expect the frontend to pass the email or we extract it from Clerk token.
-    const { userId } = getAuth(req);
+    let userId = null;
+    const token = req.headers.authorization?.replace('Bearer ', '');
+    if (token) {
+      try {
+        const payload = await clerkClient.verifyToken(token, {
+          secretKey: process.env.CLERK_SECRET_KEY,
+        } as any);
+        userId = payload.sub;
+      } catch (e) {
+        console.warn("Token verification failed:", e);
+      }
+    }
     
     // If we don't have userId from auth, maybe we can accept it as query param for this MVP if auth isn't fully configured
     // but the most secure way is reading from auth token.
