@@ -18,7 +18,7 @@ const PrivacyPolicy = () => {
             <section>
               <h2 className="text-xl font-black text-brand-black mb-4">1. Introduction</h2>
               <p className="text-gray-700 leading-relaxed">
-                Welcome to Sastocart. We value your privacy and are committed to protecting your personal data. This Privacy Policy explains how we collect, use, and safeguard your information when you visit our website or use our services.
+                Welcome to Bazzar. We value your privacy and are committed to protecting your personal data. This Privacy Policy explains how we collect, use, and safeguard your information when you visit our website or use our services.
               </p>
             </section>
 
@@ -48,7 +48,7 @@ const PrivacyPolicy = () => {
             <section>
               <h2 className="text-xl font-black text-brand-black mb-4">4. Cookies and Tracking Technologies</h2>
               <p className="text-gray-700 leading-relaxed">
-                Sastocart uses cookies to enhance your browsing experience. Cookies are small data files stored on your device that help us remember your preferences and analyze site traffic. You can choose to disable cookies through your browser settings, though some features of the site may not function properly.
+                Bazzar uses cookies to enhance your browsing experience. Cookies are small data files stored on your device that help us remember your preferences and analyze site traffic. You can choose to disable cookies through your browser settings, though some features of the site may not function properly.
               </p>
             </section>
 
@@ -65,9 +65,9 @@ const PrivacyPolicy = () => {
                 If you have any questions about this Privacy Policy or our data practices, please contact us at:
               </p>
               <div className="mt-4 p-6 bg-muted/50 rounded-2xl border border-brand-black/5">
-                <p className="font-bold text-brand-black">Sastocart</p>
+                <p className="font-bold text-brand-black">Bazzar</p>
                 <p className="text-gray-700">Birganj, Nepal</p>
-                <p className="text-gray-700">Email: info.sastocart@gmail.com</p>
+                <p className="text-gray-700">Email: sme.nepalibazzar@gmail.com</p>
                 <p className="text-gray-700">Phone: +977-9746695656</p>
               </div>
             </section>

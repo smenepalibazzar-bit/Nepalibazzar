@@ -7,10 +7,10 @@ import { ChevronLeft, ShoppingCart, Loader2, Image as ImageIcon, Info, Star, Mes
 import { useState, useEffect, useRef } from "react";
 import { Badge } from "@/components/ui/badge";
 import { useAuth, useClerk } from "@clerk/clerk-react";
-import { CheckoutModal } from "@/components/sastocart/CheckoutModal";
+import { CheckoutModal } from "@/components/bazaar/CheckoutModal";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
-import { ReviewModal } from "@/components/sastocart/ReviewModal";
+import { ReviewModal } from "@/components/bazaar/ReviewModal";
 import {
   Dialog,
   DialogContent,
@@ -73,9 +73,32 @@ const ProductPage = () => {
   const { data: product, isLoading, error } = useQuery({
     queryKey: ["product", id],
     queryFn: async () => {
-      const result = await query("SELECT * FROM products WHERE id = $1", [id]);
-      if (result.rows.length === 0) throw new Error("Product not found");
-      return result.rows[0] as Product;
+      const response = await fetch(`/api/products?id=${id}`);
+      if (!response.ok) throw new Error("Product not found");
+      const data = await response.json();
+      if (!data) throw new Error("Product not found");
+      
+      console.log('Fetched Product:', data);
+      
+      const safeParse = (str: any, fallback: any = null) => {
+        if (typeof str !== 'string') return str || fallback;
+        if (!str.trim()) return fallback;
+        try {
+          if (str.startsWith('{') && str.endsWith('}') && !str.includes(':')) {
+            return JSON.parse('[' + str.slice(1, -1) + ']');
+          }
+          return JSON.parse(str);
+        } catch (e) {
+          console.warn("Failed to parse JSON field:", str);
+          return fallback;
+        }
+      };
+
+      return {
+        ...data,
+        image_urls: safeParse(data.image_urls, []),
+        specifications: safeParse(data.specifications, {})
+      } as Product;
     },
     enabled: !!id,
   });

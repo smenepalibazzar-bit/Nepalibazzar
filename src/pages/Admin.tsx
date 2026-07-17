@@ -1,14 +1,14 @@
 import { useParams, Navigate, useNavigate } from "react-router-dom";
-import { AdminSidebar } from "@/components/sastocart/admin/AdminSidebar";
-import { AdminHeader } from "@/components/sastocart/admin/AdminHeader";
-import { AdminDashboardAnalytics } from "@/components/sastocart/admin/AdminDashboardAnalytics";
-import { OrdersTable } from "@/components/sastocart/OrdersTable";
-import { AddProductForm } from "@/components/sastocart/AddProductForm";
-import { InventoryTable } from "@/components/sastocart/InventoryTable";
-import { ManageBlogs } from "@/components/sastocart/ManageBlogs";
-import { AdminCustomers } from "@/components/sastocart/admin/AdminCustomers";
-import { AdminSettings } from "@/components/sastocart/admin/AdminSettings";
-import { AdminTeam } from "@/components/sastocart/admin/AdminTeam";
+import { AdminSidebar } from "@/components/bazaar/admin/AdminSidebar";
+import { AdminHeader } from "@/components/bazaar/admin/AdminHeader";
+import { AdminDashboardAnalytics } from "@/components/bazaar/admin/AdminDashboardAnalytics";
+import { OrdersTable } from "@/components/bazaar/OrdersTable";
+import { AddProductForm } from "@/components/bazaar/AddProductForm";
+import { InventoryTable } from "@/components/bazaar/InventoryTable";
+import { ManageBlogs } from "@/components/bazaar/ManageBlogs";
+import { AdminCustomers } from "@/components/bazaar/admin/AdminCustomers";
+import { AdminSettings } from "@/components/bazaar/admin/AdminSettings";
+import { AdminTeam } from "@/components/bazaar/admin/AdminTeam";
 import { useAdminPermissions } from "@/hooks/useAdminPermissions";
 import { useEffect } from "react";
 

@@ -3,7 +3,7 @@ import { query } from "@/lib/db";
 import { useAuth } from "@clerk/clerk-react";
 import { format, addDays } from "date-fns";
 import { Loader2, ShoppingBag, Package, Truck, CheckCircle2, Clock, XCircle, ArrowRight, ExternalLink, Star } from "lucide-react";
-import { ReviewModal } from "@/components/sastocart/ReviewModal";
+import { ReviewModal } from "@/components/bazaar/ReviewModal";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Link } from "react-router-dom";

@@ -27,13 +27,13 @@ const Blog = () => {
         <div className="max-w-3xl mb-16">
           <div className="flex items-center gap-3 text-primary font-black uppercase tracking-widest text-xs mb-4">
             <BookOpen className="h-4 w-4" />
-            <span>Sastocart Stories</span>
+            <span>Bazzar Stories</span>
           </div>
           <h1 className="text-4xl md:text-6xl font-black text-brand-black tracking-tight mb-6">
             Insights, Trends & <span className="text-primary">E-commerce Tips</span>
           </h1>
           <p className="text-xl text-muted-foreground leading-relaxed">
-            Stay updated with the latest from the world of Sastocart. Discover shopping guides, 
+            Stay updated with the latest from the world of Bazzar. Discover shopping guides, 
             lifestyle hacks, and behind-the-scenes stories.
           </p>
         </div>

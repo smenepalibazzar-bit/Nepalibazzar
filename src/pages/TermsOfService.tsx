@@ -18,7 +18,7 @@ const TermsOfService = () => {
             <section>
               <h2 className="text-xl font-black text-brand-black mb-4">1. Agreement to Terms</h2>
               <p className="text-gray-700 leading-relaxed">
-                By accessing or using Sastocart, you agree to be bound by these Terms of Service and all applicable laws and regulations. If you do not agree with any of these terms, you are prohibited from using or accessing this site.
+                By accessing or using Bazzar, you agree to be bound by these Terms of Service and all applicable laws and regulations. If you do not agree with any of these terms, you are prohibited from using or accessing this site.
               </p>
             </section>
 
@@ -35,28 +35,28 @@ const TermsOfService = () => {
             <section>
               <h2 className="text-xl font-black text-brand-black mb-4">3. Products and Pricing</h2>
               <p className="text-gray-700 leading-relaxed">
-                All products listed on Sastocart are subject to availability. We reserve the right to modify prices or discontinue products at any time without notice. While we strive for accuracy, errors in pricing or descriptions may occur; in such cases, we reserve the right to cancel orders placed for such items.
+                All products listed on Bazzar are subject to availability. We reserve the right to modify prices or discontinue products at any time without notice. While we strive for accuracy, errors in pricing or descriptions may occur; in such cases, we reserve the right to cancel orders placed for such items.
               </p>
             </section>
 
             <section>
               <h2 className="text-xl font-black text-brand-black mb-4">4. Shipping and Delivery</h2>
               <p className="text-gray-700 leading-relaxed">
-                Delivery times are estimates and not guaranteed. Sastocart is not responsible for delays caused by third-party shipping carriers or events beyond our control.
+                Delivery times are estimates and not guaranteed. Bazzar is not responsible for delays caused by third-party shipping carriers or events beyond our control.
               </p>
             </section>
 
             <section>
               <h2 className="text-xl font-black text-brand-black mb-4">5. Returns and Refunds</h2>
               <p className="text-gray-700 leading-relaxed">
-                Our return policy allows for returns within a specified period for most items, provided they are in their original condition and packaging. Please contact our support team at info.sastocart@gmail.com to initiate a return or for more information on eligible products.
+                Our return policy allows for returns within a specified period for most items, provided they are in their original condition and packaging. Please contact our support team at sme.nepalibazzar@gmail.com to initiate a return or for more information on eligible products.
               </p>
             </section>
 
             <section>
               <h2 className="text-xl font-black text-brand-black mb-4">6. Limitation of Liability</h2>
               <p className="text-gray-700 leading-relaxed">
-                Sastocart and its affiliates shall not be liable for any indirect, incidental, special, or consequential damages resulting from the use or inability to use our services or for the cost of procurement of substitute goods.
+                Bazzar and its affiliates shall not be liable for any indirect, incidental, special, or consequential damages resulting from the use or inability to use our services or for the cost of procurement of substitute goods.
               </p>
             </section>
 

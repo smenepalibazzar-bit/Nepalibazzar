@@ -1,0 +1,8 @@
+name = "nepali-bazaar"
+compatibility_date = "2024-01-01"
+compatibility_flags = ["nodejs_compat"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "nepalibazzar" 
+database_id = "e278e950-66f3-40b4-a0ab-e39ca117f045"

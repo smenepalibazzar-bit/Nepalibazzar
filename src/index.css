@@ -17,10 +17,10 @@ All colors MUST be HSL.
     --popover: 0 0% 100%;
     --popover-foreground: 0 0% 6%;
 
-    /* Brand orange — 60% usage */
-    --primary: 22 95% 54%;
+    /* Brand Navy Blue with Maroon Hover */
+    --primary: 210 100% 12%;
     --primary-foreground: 0 0% 100%;
-    --primary-hover: 22 95% 48%;
+    --primary-hover: 0 100% 25%;
 
     --secondary: 0 0% 100%;
     --secondary-foreground: 0 0% 6%;
@@ -36,7 +36,7 @@ All colors MUST be HSL.
 
     --border: 0 0% 90%;
     --input: 0 0% 90%;
-    --ring: 22 95% 54%;
+    --ring: 210 100% 12%;
 
     --brand-black: 0 0% 6%;
 
@@ -108,7 +108,7 @@ All colors MUST be HSL.
   }
 
   input:focus, textarea:focus {
-    @apply outline-none ring-2 ring-orange-300 border-primary transition-all !important;
+    @apply outline-none ring-2 ring-[#001F3F]/30 border-primary transition-all !important;
   }
 
   /* Premium Button Interactions */

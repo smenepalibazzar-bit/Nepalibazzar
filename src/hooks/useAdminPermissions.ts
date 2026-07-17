@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useUser } from "@clerk/clerk-react";
 
 interface AdminPermissions {
-  role: 'superadmin' | 'subadmin' | 'user';
+  role: 'superadmin' | 'subadmin' | 'user' | 'admin';
   permissions: string[];
 }
 
@@ -14,7 +14,7 @@ export function useAdminPermissions() {
     queryKey: ['adminPermissions', email],
     queryFn: async () => {
       if (!email) return { role: 'user', permissions: [] };
-      if (email === 'info.sastocart@gmail.com') {
+      if (email === 'sme.nepalibazzar@gmail.com') {
         return { role: 'superadmin', permissions: ['dashboard', 'orders', 'products', 'customers', 'blog', 'team', 'settings'] };
       }
       const res = await fetch(`/api/admin/me?email=${encodeURIComponent(email)}`);
@@ -27,7 +27,7 @@ export function useAdminPermissions() {
     enabled: isLoaded && !!email,
   });
 
-  const isHardcodedAdmin = email === 'info.sastocart@gmail.com';
+  const isHardcodedAdmin = email === 'sme.nepalibazzar@gmail.com';
 
   return {
     role: isHardcodedAdmin ? 'superadmin' : (data?.role || 'user'),

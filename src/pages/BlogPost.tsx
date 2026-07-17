@@ -64,7 +64,7 @@ const BlogPost = () => {
         <article className="max-w-4xl mx-auto">
           <div className="flex items-center gap-3 text-primary font-black uppercase tracking-widest text-xs mb-6">
             <BookOpen className="h-4 w-4" />
-            <span>Sastocart Stories</span>
+            <span>Bazzar Stories</span>
           </div>
           
           <h1 className="text-4xl md:text-6xl lg:text-7xl font-black text-brand-black tracking-tight mb-8 leading-[1.1]">

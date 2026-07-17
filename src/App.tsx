@@ -15,14 +15,14 @@ import PrivacyPolicy from "./pages/PrivacyPolicy.tsx";
 import TermsOfService from "./pages/TermsOfService.tsx";
 
 import ClerkTest from "./pages/ClerkTest.tsx";
-import { AdminGuard } from "./components/sastocart/AdminGuard.tsx";
-import { UserGuard } from "./components/sastocart/UserGuard.tsx";
+import { AdminGuard } from "./components/bazaar/AdminGuard.tsx";
+import { UserGuard } from "./components/bazaar/UserGuard.tsx";
 import { CartProvider } from "./hooks/use-cart.tsx";
 
 import { useState, useEffect } from "react";
-import { Header } from "./components/sastocart/Header.tsx";
-import { UserSidebar } from "./components/sastocart/UserSidebar.tsx";
-import { Footer } from "./components/sastocart/Footer.tsx";
+import { Header } from "./components/bazaar/Header.tsx";
+import { UserSidebar } from "./components/bazaar/UserSidebar.tsx";
+import { Footer } from "./components/bazaar/Footer.tsx";
 import { useUser } from "@clerk/clerk-react";
 import { useLocation, useNavigate } from "react-router-dom";
 
@@ -36,7 +36,7 @@ const AdminRedirect = () => {
   useEffect(() => {
     if (isLoaded && user) {
       const userEmail = user.primaryEmailAddress?.emailAddress;
-      const isSuperAdmin = userEmail === 'info.sastocart@gmail.com';
+      const isSuperAdmin = userEmail === 'sme.nepalibazzar@gmail.com';
       const metadataRole = user.publicMetadata?.role as string | undefined;
       const isAdmin = isSuperAdmin || metadataRole === 'subadmin';
 

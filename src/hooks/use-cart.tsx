@@ -22,13 +22,13 @@ const CartContext = createContext<CartContextType | undefined>(undefined);
 
 export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [items, setItems] = useState<CartItem[]>(() => {
-    const saved = localStorage.getItem("sastocart-cart");
+    const saved = localStorage.getItem("bazaar-cart");
     return saved ? JSON.parse(saved) : [];
   });
   const [isCartOpen, setIsCartOpen] = useState(false);
 
   useEffect(() => {
-    localStorage.setItem("sastocart-cart", JSON.stringify(items));
+    localStorage.setItem("bazaar-cart", JSON.stringify(items));
   }, [items]);
 
   const addToCart = (product: Product) => {
@@ -62,7 +62,7 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const clearCart = () => {
     setItems([]);
-    localStorage.removeItem("sastocart-cart");
+    localStorage.removeItem("bazaar-cart");
   };
 
   const totalItems = items.reduce((sum, item) => sum + item.quantity, 0);

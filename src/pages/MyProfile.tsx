@@ -251,7 +251,7 @@ const MyProfile = () => {
                 </div>
                 <div className="w-full h-px bg-muted" />
                 <p className="text-[10px] text-center uppercase font-black text-muted-foreground tracking-widest leading-relaxed">
-                  Join Sastocart and start earning rewards on every delivery!
+                  Join Bazzar and start earning rewards on every delivery!
                 </p>
               </CardContent>
             </Card>

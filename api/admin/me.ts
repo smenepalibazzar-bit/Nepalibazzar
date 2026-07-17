@@ -28,7 +28,7 @@ export default async function handler(req: any, res: any) {
       return res.status(400).json({ error: "Email is required" });
     }
 
-    if (email === "info.sastocart@gmail.com") {
+    if (email === "sme.nepalibazzar@gmail.com") {
       return res.status(200).json({ 
         role: "superadmin", 
         permissions: ["dashboard", "orders", "products", "customers", "blog", "team", "settings"] 
